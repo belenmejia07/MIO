@@ -1,17 +1,15 @@
 """
 Cliente para POST /live/:id/qvac-suggestion
 
-Estado: LISTO PERO NO ACTIVADO en api.py hasta que Karen confirme
-el nombre del campo (status vs mode). Cambiar FIELD_NAME abajo
-cuando responda — es el único cambio necesario.
+Estado: confirmado con Karen (22/8) — campo "mode", sin timestamp
+(lo genera el backend al recibir el POST). Listo para conectar a api.py.
 """
 import httpx
-from datetime import datetime, timezone
 from typing import Literal
 
 # --- Config ---
 BACKEND_BASE_URL = "http://localhost:8000"  # TODO: ajustar cuando tengan URL real de staging/demo
-FIELD_NAME = "status"  # <-- si Karen confirma "mode", cambiar SOLO esta línea
+FIELD_NAME = "mode"  # confirmado con Karen 22/8 — el backend usa "mode", no "status"
 
 SuggestionStatus = Literal["AUTO_MATCH", "SUGGESTION", "MANUAL_REQUIRED"]
 
@@ -31,7 +29,8 @@ async def send_suggestion(
     (nunca debe tumbar el pipeline de matching por un fallo de red).
     """
     payload = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        # timestamp NO se manda — confirmado con Karen: lo genera el backend
+        # al recibir el POST, no acá.
         FIELD_NAME: status,
         "candidate_products": candidate_products,
         # reason no está en el contrato de qvac-suggestion todavía,

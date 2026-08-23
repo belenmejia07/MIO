@@ -8,11 +8,12 @@ de QVAC; nunca escribe directo a la DB ni decide precio/stock --
 solo devuelve candidate_products.
 """
 
-from fastapi import FastAPI
+from fastapi import FastAPI, BackgroundTasks
 from pydantic import BaseModel, Field
 from typing import List, Optional
 
 from matcher import match_product, load_catalog
+from suggestion_client import send_suggestion
 
 app = FastAPI(title="qvac-matcher", version="1.0")
 
@@ -48,11 +49,29 @@ class MatchResponse(BaseModel):
 
 
 @app.post("/match", response_model=MatchResponse)
-def match(detection: Detection):
+def match(detection: Detection, background_tasks: BackgroundTasks):
     result = match_product(
         {"category": detection.category, "color": detection.color, "confidence": detection.confidence},
         CATALOG,
     )
+
+    # Fire-and-forget hacia el backend de Karen: se envía DESPUÉS de que
+    # esta función devuelva la respuesta a Belén, así el POST a Karen
+    # nunca agrega latencia al pipeline de reconocimiento. Si falla
+    # (red caída, backend abajo), send_suggestion lo loguea y sigue --
+    # no tumba este endpoint.
+    #
+    # NOTA: usamos detection.session_id como live_session_id -- confirmar
+    # con Belén que es el mismo ID que espera POST /live/start del backend
+    # y no un ID de sesión distinto (ej. de cámara/frame).
+    background_tasks.add_task(
+        send_suggestion,
+        live_session_id=detection.session_id,
+        status=result["status"],
+        candidate_products=result["candidate_products"],
+        reason=result.get("reason"),
+    )
+
     return MatchResponse(
         session_id=detection.session_id,
         frame_id=detection.frame_id,
