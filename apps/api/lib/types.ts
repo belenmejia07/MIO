@@ -59,7 +59,8 @@ export interface Order {
   priceAtClaim: number;
   status: OrderStatus;
   liveSessionId: string;
-  expiresAt: string;
+  expiresAt: string | null;
+  queuePosition: number | null;
 }
 
 export interface Payment {

@@ -48,6 +48,7 @@ let lastClaim: Order = {
   status: "PENDING_PAYMENT",
   liveSessionId: "LIVE-01",
   expiresAt: "2026-08-22T15:44:34Z",
+  queuePosition: null,
 };
 let claimedAtMs = Date.now();
 let lastQvac: QvacSuggestionPayload | null = isMockQvac() ? MOCK_QVAC : null;
@@ -76,6 +77,7 @@ export function mockClaim(body: ClaimRequest): { status: number; body: Order | {
     status: "PENDING_PAYMENT",
     liveSessionId: body.liveSessionId,
     expiresAt: toIso(new Date(claimedAtMs + RESERVATION_TIMEOUT_MS)),
+    queuePosition: null,
   };
   return { status: 200, body: lastClaim };
 }
@@ -142,6 +144,9 @@ export function mockPaymentInstructions(orderId: string): PaymentInstructions {
 export function mockPendingOrders(): { orders: PendingPaymentOrder[] } {
   const status = mockOrderStatus();
   if (status !== "PENDING_PAYMENT") {
+    return { orders: [] };
+  }
+  if (!lastClaim.expiresAt) {
     return { orders: [] };
   }
   const instructions = mockPaymentInstructions(lastClaim.id);

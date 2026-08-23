@@ -25,6 +25,9 @@ function pgConnectionString(raw: string): string {
   return url.toString();
 }
 
+/** Cliente dentro de `prisma.$transaction(async (tx) => ...)` */
+export type PrismaTransaction = Omit<PrismaClient, "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends">;
+
 export function getPrisma(): PrismaClient {
   if (globalForPrisma.prisma) return globalForPrisma.prisma;
 

@@ -1,5 +1,5 @@
 import { ORDER_WINNING_STATUSES, PRODUCT_LOCK_STATUSES, RESERVATION_TIMEOUT_MS } from "@/lib/constants";
-import { getPrisma } from "@/lib/prisma";
+import { getPrisma, type PrismaTransaction } from "@/lib/prisma";
 import { paymentNetwork, paymentToken } from "@/lib/flags";
 import { retryOnPrismaAdapterError } from "@/lib/retry";
 import { logTransition } from "@/lib/state-log";
@@ -69,19 +69,7 @@ export async function expireOrderIfNeeded(orderId: string): Promise<void> {
   });
 }
 
-async function promoteNextQueued(
-  tx: {
-    order: {
-      findFirst: (args: unknown) => Promise<{ id: string; status: string; buyerId: string } | null>;
-      update: (args: unknown) => Promise<unknown>;
-    };
-    product: {
-      updateMany: (args: unknown) => Promise<{ count: number }>;
-    };
-    feedEvent: { create: (args: unknown) => Promise<unknown> };
-  },
-  productId: string,
-): Promise<void> {
+async function promoteNextQueued(tx: PrismaTransaction, productId: string): Promise<void> {
   const next = await tx.order.findFirst({
     where: { productId, status: "QUEUED" },
     orderBy: [{ queuePosition: "asc" }, { id: "asc" }],
@@ -121,15 +109,7 @@ async function promoteNextQueued(
   }
 }
 
-async function closeQueuedOrders(
-  tx: {
-    order: {
-      findMany: (args: unknown) => Promise<Array<{ id: string }>>;
-      updateMany: (args: unknown) => Promise<{ count: number }>;
-    };
-  },
-  productId: string,
-): Promise<void> {
+async function closeQueuedOrders(tx: PrismaTransaction, productId: string): Promise<void> {
   const queued = await tx.order.findMany({
     where: { productId, status: "QUEUED" },
     select: { id: true },

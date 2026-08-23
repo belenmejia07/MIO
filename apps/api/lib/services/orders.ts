@@ -27,6 +27,7 @@ type OrderRow = {
   status: string;
   liveSessionId: string;
   expiresAt: Date;
+  queuePosition: number | null;
 };
 
 export function serializeProduct(row: ProductRow): Product {
@@ -51,7 +52,8 @@ export function serializeOrder(row: OrderRow): Order {
     priceAtClaim: toNumber(row.priceAtClaim),
     status: row.status as Order["status"],
     liveSessionId: row.liveSessionId,
-    expiresAt: toIso(row.expiresAt),
+    expiresAt: row.status === "QUEUED" ? null : toIso(row.expiresAt),
+    queuePosition: row.status === "QUEUED" ? row.queuePosition : null,
   };
 }
 
