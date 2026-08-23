@@ -42,28 +42,28 @@ stock — esas decisiones siempre quedan del lado del backend / la vendedora.
 ## 🏗️ Arquitectura general
 
 ```
-┌─────────────┐     frame + detección      ┌──────────────────┐
-│   Cámara /  │ ─────────────────────────▶ │  QVAC Pipeline    │
-│   Video     │                             │  (Belén)          │
-└─────────────┘                             └────────┬──────────┘
+┌─────────────┐     frame + detección       ┌────────────────┐
+│   Cámara /  │ ─────────────────────────▶ │ QVAC Pipeline   |
+│   Video     │                             │  (Belén)        │
+└─────────────┘                             └────────┬────────┘
                                                        │ POST /qvac/recognize-frame
                                                        ▼
                                              ┌──────────────────┐
-                                             │  Matcher Service  │
-                                             │  (Luna)           │
-                                             └────────┬──────────┘
+                                             │  Matcher Service │
+                                             │  (Luna)          │
+                                             └────────┬─────────┘
                                                        │ POST /live/:id/qvac-suggestion
                                                        ▼
                                              ┌──────────────────┐
-                                             │  Backend / Core   │
-                                             │  (Karen)          │
-                                             └────────┬──────────┘
+                                             │  Backend / Core  │
+                                             │  (Karen)         │
+                                             └────────┬─────────┘
                                     ┌──────────────────┼──────────────────┐
                                     ▼                  ▼                  ▼
-                          ┌─────────────────┐ ┌────────────────┐ ┌───────────────┐
-                          │ Frontend Live    │ │  WDK / Pagos   │ │  Vendedora     │
-                          │ (Adri)           │ │  (Mateo/Leandro)│ │  confirma      │
-                          └─────────────────┘ └────────────────┘ └───────────────┘
+                          ┌─────────────────┐  ┌────────────────┐ ┌───────────────┐
+                          │ Frontend Live   │  │  WDK / Pagos   │ │  Vendedora    │
+                          │ (Adri)          │  │ (Mateo/Leandro)│ │  confirma     │
+                          └─────────────────┘  └────────────────┘ └───────────────┘
 ```
 
 ---
