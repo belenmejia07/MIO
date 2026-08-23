@@ -59,10 +59,8 @@ export interface Order {
   priceAtClaim: number;
   status: OrderStatus;
   liveSessionId: string;
-  /** null mientras QUEUED; ISO cuando PENDING_PAYMENT+ */
   expiresAt: string | null;
-  /** 1 = primero esperando (quien paga no cuenta aquí). null fuera de QUEUED */
-  queuePosition?: number | null;
+  queuePosition: number | null;
 }
 
 export interface Payment {

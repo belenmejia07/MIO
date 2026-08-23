@@ -8,3 +8,7 @@ node_modules
 .windsurf/
 skills-lock.json
 .env.local
+AGENTS.md 
+CLAUDE.md 
+.env 
+.env.local 
