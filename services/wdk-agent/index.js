@@ -1,10 +1,12 @@
 // services/wdk-agent/index.js
-import { Wdk } from '@tetherto/wdk'; 
+import WDK from '@tetherto/wdk';
+import WalletManagerEvm from '@tetherto/wdk-wallet-evm';
 
 const RPC_URL = process.env.WDK_RPC_URL;
 const WEBHOOK_URL = process.env.BACKEND_WEBHOOK_URL;
 const POLLING_INTERVAL = 5000; 
 const MOCK_WDK = process.env.MOCK_WDK === 'true';
+const processedTransactions = new Set();
 
 console.log(" Iniciando Agente WDK de Tether");
 
@@ -28,9 +30,84 @@ async function startAgent() {
                 };
 
                 await notificarBackend(mockPayment);
-            } else {
-                // Camino Real: Misión del track
-                console.log(" [TODO] Aquí consultaremos la blockchain con la librería WDK...");
+            } else { 
+                console.log("Consultando la blockchain de Sepolia con WDK...");
+
+                try {
+                    const seedPhrase = process.env.WDK_TESTNET_PRIVATE_KEY;
+                    
+                    const wdk = new WDK(seedPhrase)
+                        .registerWallet('ethereum', WalletManagerEvm, {
+                            provider: RPC_URL
+                        });
+                        
+                    console.log("Wallet EVM registrada y conectada correctamente.");
+
+                    const account = await wdk.getAccount('ethereum', 0);
+                    const address = await account.getAddress();
+                    console.log(`Escuchando pagos en la dirección: ${address}`);
+
+                    const pendingOrder = {
+                        order_id: "ORD-999",
+                        product_id: "PRENDA-023",
+                        expected_amount: "15", 
+                        buyer_wallet: "0xAddressDeTuCompradoraDePrueba" 
+                    };
+
+                    const transfers = await account.getTransfers({
+                        direction: 'incoming',
+                        limit: 10
+                    });
+
+                    for (const tx of transfers) {
+                        const txHash = tx.hash || tx.transactionHash; 
+                        
+                        // REGLA: Idempotencia 
+                        if (processedTransactions.has(txHash)) {
+                            // already_processed = true
+                            continue; 
+                        }
+
+                        // REGLA: Verificar token (ALLOWED_TOKEN = USDT) y monto exacto
+                        // (MIN_AMOUNT = MAX_AMOUNT = product.price)
+                        const isUSDT = tx.tokenSymbol === 'USDT' || tx.token === 'USDT';
+                        const isExactAmount = tx.value.toString() === pendingOrder.expected_amount;
+                        const isFromBuyer = tx.from.toLowerCase() === pendingOrder.buyer_wallet.toLowerCase();
+
+                        if (!isUSDT) {
+                            console.log(`[Reject] Tx ${txHash}: Token incorrecto (No es USDT).`);
+                            continue;
+                        }
+
+                        if (isFromBuyer && !isExactAmount) {
+                            console.log(`[PAYMENT_INVALID] Tx ${txHash}: Monto incorrecto. Esperado ${pendingOrder.expected_amount}, Recibido ${tx.value}.`);
+                            continue;
+                        }
+
+                        if (isFromBuyer && isUSDT && isExactAmount) {
+                            console.log(`¡Pago válido encontrado y verificado on-chain! Hash: ${txHash}`);
+                            
+                            // Marcamos como procesada (Idempotencia)
+                            processedTransactions.add(txHash);
+
+                            const verifiedPayment = {
+                                order_id: pendingOrder.order_id,
+                                product_id: pendingOrder.product_id,
+                                amount: pendingOrder.expected_amount,
+                                tx_hash: txHash,
+                                token_id: "USDT",
+                                timestamp: new Date().toISOString(),
+                                buyer_wallet: tx.from
+                            };
+
+                            // Disparamos la reserva notificando al backend
+                            await notificarBackend(verifiedPayment);
+                        }
+                    }
+
+                } catch (error) {
+                    console.error("Error leyendo la blockchain o instanciando WDK:", error);
+                }
             }
 
         }, POLLING_INTERVAL);
