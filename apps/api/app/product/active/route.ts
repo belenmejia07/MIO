@@ -11,12 +11,17 @@ export function OPTIONS() {
 
 export async function GET(request: Request) {
   const liveSessionId = new URL(request.url).searchParams.get("liveSessionId") ?? "";
-  if (isMockApi()) {
-    return json(mockActiveProduct());
+  try {
+    if (isMockApi()) {
+      return json(mockActiveProduct());
+    }
+    const product = await getActiveProduct(liveSessionId);
+    if (!product) {
+      return json({ error: "PRODUCT_NOT_AVAILABLE" }, 404);
+    }
+    return json(product);
+  } catch (error) {
+    console.error(error);
+    return json({ error: "INTERNAL_ERROR" }, 500);
   }
-  const product = await getActiveProduct(liveSessionId);
-  if (!product) {
-    return json({ error: "PRODUCT_NOT_AVAILABLE" }, 404);
-  }
-  return json(product);
 }

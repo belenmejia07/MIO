@@ -8,6 +8,8 @@
     "build": "next build",
     "start": "next start",
     "postinstall": "prisma generate",
+    "db:seed": "node prisma/seed.mjs",
+    "demo:reset": "npx prisma migrate deploy && node prisma/seed.mjs",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

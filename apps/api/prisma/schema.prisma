@@ -13,6 +13,7 @@ datasource db {
 model Product {
   id       String  @id @default(uuid())
   type     String
+  subtype  String  @default("") // variantes dentro de category+color, ej. hoodie vs cuello redondo
   brand    String?
   color    String?
   size     String?
@@ -23,16 +24,19 @@ model Product {
 }
 
 model Order {
-  id            String   @id @default(uuid())
-  productId     String
-  buyerId       String // ID del usuario en nuestro sistema
-  buyerWallet   String? // Opcional: se llena cuando el agente de Mateo valida el pago
-  priceAtClaim  Decimal
-  status        String   @default("PENDING_PAYMENT") // ver máquina de estados completa en docs/contract.md
-  expiresAt     DateTime
-  liveSessionId String
-  product       Product  @relation(fields: [productId], references: [id])
-  payment       Payment?
+  id              String   @id @default(uuid())
+  productId       String
+  buyerId         String // ID del usuario en nuestro sistema
+  buyerWallet     String? // Opcional: se llena cuando el agente de Mateo valida el pago
+  priceAtClaim    Decimal
+  status          String   @default("PENDING_PAYMENT") // ver máquina de estados completa en docs/contract.md
+  expiresAt       DateTime
+  liveSessionId   String
+  queuePosition   Int? // cola FIFO — null si PENDING_PAYMENT / estados finales
+  shippingAddress String? // off-chain — POST /orders/:id/ship
+  trackingCode    String?  @unique
+  product         Product  @relation(fields: [productId], references: [id])
+  payment         Payment?
 }
 
 model Payment {
@@ -58,7 +62,7 @@ model Token {
 model FeedEvent {
   id        String   @id @default(uuid())
   timestamp DateTime @default(now())
-  type      String // CLAIM_CREATED | ORDER_CREATED | PAYMENT_DETECTED | PAYMENT_VALIDATED | RESERVATION_CONFIRMED | TOKEN_GENERATED | ORDER_EXPIRED
+  type      String // CLAIM_CREATED | ORDER_CREATED | ... | QUEUE_JOINED | QUEUE_ADVANCED
   orderId   String
   productId String
   message   String

@@ -5,6 +5,7 @@ import type {
   ClaimRequest,
   Order,
   PaymentInstructions,
+  PendingPaymentOrder,
   PaymentRejectedEvent,
   PaymentValidatedEvent,
   Product,
@@ -135,6 +136,24 @@ export function mockPaymentInstructions(orderId: string): PaymentInstructions {
     amount: lastClaim.priceAtClaim,
     token: "USDT",
     network: "sepolia",
+  };
+}
+
+export function mockPendingOrders(): { orders: PendingPaymentOrder[] } {
+  const status = mockOrderStatus();
+  if (status !== "PENDING_PAYMENT") {
+    return { orders: [] };
+  }
+  const instructions = mockPaymentInstructions(lastClaim.id);
+  return {
+    orders: [
+      {
+        order_id: lastClaim.id,
+        expected_amount: lastClaim.priceAtClaim,
+        seller_wallet: instructions.wallet_address,
+        expires_at: lastClaim.expiresAt,
+      },
+    ],
   };
 }
 

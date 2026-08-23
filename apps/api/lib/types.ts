@@ -23,7 +23,9 @@ export type OrderStatus =
   | "CANCELLED"
   | "EXPIRED"
   | "REFUNDED"
-  | "PAYMENT_RECEIVED_TOO_LATE";
+  | "PAYMENT_RECEIVED_TOO_LATE"
+  | "QUEUED"
+  | "PRODUCT_UNAVAILABLE";
 
 export type FeedEventType =
   | "CLAIM_CREATED"
@@ -32,7 +34,9 @@ export type FeedEventType =
   | "PAYMENT_VALIDATED"
   | "RESERVATION_CONFIRMED"
   | "TOKEN_GENERATED"
-  | "ORDER_EXPIRED";
+  | "ORDER_EXPIRED"
+  | "QUEUE_JOINED"
+  | "QUEUE_ADVANCED";
 
 export type QvacMode = "AUTO_MATCH" | "SUGGESTION" | "MANUAL_REQUIRED";
 
@@ -103,6 +107,13 @@ export interface PaymentInstructions {
   network: string;
 }
 
+export interface PendingPaymentOrder {
+  order_id: string;
+  expected_amount: number;
+  seller_wallet: string;
+  expires_at: string;
+}
+
 export interface PaymentValidatedEvent {
   order_id: string;
   product_id: string;
@@ -128,3 +139,7 @@ export interface ClaimRequest {
   buyerId: string;
   liveSessionId: string;
 }
+
+export type PaymentWebhookResponse =
+  | { received: true }
+  | { already_processed: true; result: string };

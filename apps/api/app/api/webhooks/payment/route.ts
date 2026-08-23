@@ -19,10 +19,8 @@ export async function POST(request: Request) {
   }
 
   if (parsed.kind === "rejected") {
-    const result = await rejectPayment(parsed.event);
-    return json(result);
+    return json(await rejectPayment(parsed.event));
   }
 
-  const result = await confirmValidatedPayment(parsed.event);
-  return json(result);
+  return json(await confirmValidatedPayment(parsed.event));
 }

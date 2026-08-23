@@ -11,12 +11,17 @@ export function OPTIONS() {
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  if (isMockApi()) {
-    return json(mockPaymentInstructions(id));
+  try {
+    if (isMockApi()) {
+      return json(mockPaymentInstructions(id));
+    }
+    const instructions = await getPaymentInstructions(id);
+    if (!instructions) {
+      return json({ error: "NOT_FOUND" }, 404);
+    }
+    return json(instructions);
+  } catch (error) {
+    console.error(error);
+    return json({ error: "INTERNAL_ERROR" }, 500);
   }
-  const instructions = await getPaymentInstructions(id);
-  if (!instructions) {
-    return json({ error: "NOT_FOUND" }, 404);
-  }
-  return json(instructions);
 }

@@ -1,8 +1,13 @@
-import { ORDER_WINNING_STATUSES, PRODUCT_LOCK_STATUSES } from "@/lib/constants";
+import { ORDER_WINNING_STATUSES, PRODUCT_LOCK_STATUSES, RESERVATION_TIMEOUT_MS } from "@/lib/constants";
 import { getPrisma } from "@/lib/prisma";
 import { paymentNetwork, paymentToken } from "@/lib/flags";
-import { toNumber } from "@/lib/serialize";
-import type { PaymentRejectedEvent, PaymentValidatedEvent } from "@/lib/types";
+import { retryOnPrismaAdapterError } from "@/lib/retry";
+import { logTransition } from "@/lib/state-log";
+import type {
+  PaymentRejectedEvent,
+  PaymentValidatedEvent,
+  PaymentWebhookResponse,
+} from "@/lib/types";
 
 function isPrismaUniqueViolation(error: unknown): boolean {
   return (
@@ -13,19 +18,24 @@ function isPrismaUniqueViolation(error: unknown): boolean {
   );
 }
 
-async function releaseProduct(tx: {
-  product: {
-    updateMany: (args: { where: { id: string; status: string }; data: { status: string } }) => Promise<unknown>;
-  };
-}, productId: string, fromStatus: string, viaStatus: string): Promise<void> {
-  await tx.product.updateMany({
-    where: { id: productId, status: fromStatus },
-    data: { status: viaStatus },
+function productHeldForPendingOrder(productStatus: string, orderStatus: string): boolean {
+  return (
+    productStatus === "PENDING_PAYMENT" &&
+    (orderStatus === "PENDING_PAYMENT" ||
+      orderStatus === "PAYMENT_DETECTED" ||
+      orderStatus === "PAYMENT_VALIDATING")
+  );
+}
+
+async function alreadyProcessedForTx(txHash: string): Promise<PaymentWebhookResponse> {
+  const prisma = getPrisma();
+  const payment = await prisma.payment.findUnique({
+    where: { txHash },
+    include: { order: true },
   });
-  await tx.product.updateMany({
-    where: { id: productId, status: viaStatus },
-    data: { status: "AVAILABLE" },
-  });
+  const result = payment?.order.status ?? "already_processed";
+  console.log(`[PAYMENT ${txHash}] already_processed result=${result}`);
+  return { already_processed: true, result };
 }
 
 export async function expireOrderIfNeeded(orderId: string): Promise<void> {
@@ -42,10 +52,9 @@ export async function expireOrderIfNeeded(orderId: string): Promise<void> {
 
     await tx.order.update({
       where: { id: orderId },
-      data: { status: "EXPIRED" },
+      data: { status: "EXPIRED", queuePosition: null },
     });
-
-    await releaseProduct(tx, current.productId, "PENDING_PAYMENT", "EXPIRED");
+    logTransition("ORDER", current.id, current.status, "EXPIRED");
 
     await tx.feedEvent.create({
       data: {
@@ -55,7 +64,112 @@ export async function expireOrderIfNeeded(orderId: string): Promise<void> {
         message: `Orden ${current.id} expiró`,
       },
     });
+
+    await promoteNextQueued(tx, current.productId);
   });
+}
+
+async function promoteNextQueued(
+  tx: {
+    order: {
+      findFirst: (args: unknown) => Promise<{ id: string; status: string; buyerId: string } | null>;
+      update: (args: unknown) => Promise<unknown>;
+    };
+    product: {
+      updateMany: (args: unknown) => Promise<{ count: number }>;
+    };
+    feedEvent: { create: (args: unknown) => Promise<unknown> };
+  },
+  productId: string,
+): Promise<void> {
+  const next = await tx.order.findFirst({
+    where: { productId, status: "QUEUED" },
+    orderBy: [{ queuePosition: "asc" }, { id: "asc" }],
+  });
+
+  if (next) {
+    await tx.order.update({
+      where: { id: next.id },
+      data: {
+        status: "PENDING_PAYMENT",
+        queuePosition: null,
+        expiresAt: new Date(Date.now() + RESERVATION_TIMEOUT_MS),
+      },
+    });
+    logTransition("ORDER", next.id, "QUEUED", "PENDING_PAYMENT");
+    await tx.product.updateMany({
+      where: { id: productId },
+      data: { status: "PENDING_PAYMENT" },
+    });
+    await tx.feedEvent.create({
+      data: {
+        type: "QUEUE_ADVANCED",
+        orderId: next.id,
+        productId,
+        message: `${next.buyerId} pasó a tener su turno para pagar ${productId}`,
+      },
+    });
+    return;
+  }
+
+  const released = await tx.product.updateMany({
+    where: { id: productId, status: "PENDING_PAYMENT" },
+    data: { status: "AVAILABLE" },
+  });
+  if (released.count === 1) {
+    logTransition("PRODUCT", productId, "PENDING_PAYMENT", "AVAILABLE");
+  }
+}
+
+async function closeQueuedOrders(
+  tx: {
+    order: {
+      findMany: (args: unknown) => Promise<Array<{ id: string }>>;
+      updateMany: (args: unknown) => Promise<{ count: number }>;
+    };
+  },
+  productId: string,
+): Promise<void> {
+  const queued = await tx.order.findMany({
+    where: { productId, status: "QUEUED" },
+    select: { id: true },
+  });
+  if (queued.length === 0) return;
+  await tx.order.updateMany({
+    where: { productId, status: "QUEUED" },
+    data: { status: "PRODUCT_UNAVAILABLE", queuePosition: null },
+  });
+  for (const row of queued) {
+    logTransition("ORDER", row.id, "QUEUED", "PRODUCT_UNAVAILABLE");
+  }
+}
+
+export async function expireOverduePendingOrders(): Promise<void> {
+  const prisma = getPrisma();
+  const overdue = await prisma.order.findMany({
+    where: { status: "PENDING_PAYMENT", expiresAt: { lte: new Date() } },
+    select: { id: true },
+  });
+  for (const order of overdue) {
+    await expireOrderIfNeeded(order.id);
+  }
+}
+
+export async function expireOverdueOrdersForProduct(productId: string): Promise<void> {
+  const prisma = getPrisma();
+  const overdue = await retryOnPrismaAdapterError(() =>
+    prisma.order.findMany({
+      where: {
+        productId,
+        status: "PENDING_PAYMENT",
+        expiresAt: { lte: new Date() },
+      },
+      select: { id: true },
+    }),
+  );
+  for (const order of overdue) {
+    await expireOrderIfNeeded(order.id);
+  }
 }
 
 export async function tokenizeOrder(orderId: string, tokenTxHash: string): Promise<void> {
@@ -65,10 +179,20 @@ export async function tokenizeOrder(orderId: string, tokenTxHash: string): Promi
     if (!order) return;
     if (order.status !== "PAID" && order.status !== "TOKENIZING") return;
 
+    if (order.status === "PAID") {
+      await tx.order.update({
+        where: { id: orderId },
+        data: { status: "TOKENIZING" },
+      });
+      logTransition("ORDER", orderId, "PAID", "TOKENIZING");
+    }
+
     await tx.order.update({
       where: { id: orderId },
       data: { status: "TOKENIZED" },
     });
+    logTransition("ORDER", orderId, "TOKENIZING", "TOKENIZED");
+
     await tx.token.upsert({
       where: { orderId },
       create: { orderId, txHash: tokenTxHash },
@@ -88,32 +212,37 @@ export async function tokenizeOrder(orderId: string, tokenTxHash: string): Promi
 export async function confirmValidatedPayment(
   event: PaymentValidatedEvent,
   options: { tokenize?: boolean } = {},
-): Promise<{ already_processed: boolean; result: string; order_status?: string }> {
+): Promise<PaymentWebhookResponse> {
   const tokenize = options.tokenize ?? true;
   const prisma = getPrisma();
   await expireOrderIfNeeded(event.order_id);
 
   const existing = await prisma.payment.findUnique({ where: { txHash: event.tx_hash } });
   if (existing) {
-    return { already_processed: true, result: "already_processed" };
+    return alreadyProcessedForTx(event.tx_hash);
   }
 
   try {
-    const result = await prisma.$transaction(
+    const outcome = await prisma.$transaction(
       async (tx) => {
-        const duplicate = await tx.payment.findUnique({ where: { txHash: event.tx_hash } });
+        const duplicate = await tx.payment.findUnique({
+          where: { txHash: event.tx_hash },
+          include: { order: true },
+        });
         if (duplicate) {
-          return { already_processed: true, result: "already_processed" };
+          return { kind: "duplicate" as const, result: duplicate.order.status };
         }
 
         const order = await tx.order.findUnique({ where: { id: event.order_id } });
         if (!order) {
-          throw new Error("ORDER_NOT_FOUND");
+          console.log(`[ORDER ${event.order_id}] payment_validated ignored — order not found`);
+          return { kind: "missing" as const };
         }
 
         const product = await tx.product.findUnique({ where: { id: order.productId } });
         if (!product) {
-          throw new Error("PRODUCT_NOT_FOUND");
+          console.log(`[PRODUCT ${order.productId}] payment_validated ignored — product not found`);
+          return { kind: "missing" as const };
         }
 
         const winner = await tx.order.findFirst({
@@ -128,24 +257,19 @@ export async function confirmValidatedPayment(
           order.status as (typeof ORDER_WINNING_STATUSES)[number],
         );
         if (thisOrderAlreadyWon) {
-          return { already_processed: true, result: "already_processed", order_status: order.status };
+          return { kind: "duplicate" as const, result: order.status };
         }
 
         const productAssigned = PRODUCT_LOCK_STATUSES.includes(
           product.status as (typeof PRODUCT_LOCK_STATUSES)[number],
         );
-        const lockHeldByThisOrder =
-          product.status === "PENDING_PAYMENT" &&
-          (order.status === "PENDING_PAYMENT" ||
-            order.status === "PAYMENT_DETECTED" ||
-            order.status === "PAYMENT_VALIDATING");
         const tooLate =
           Boolean(winner) ||
           productAssigned ||
           order.status === "EXPIRED" ||
           order.status === "CANCELLED" ||
           order.status === "PAYMENT_RECEIVED_TOO_LATE" ||
-          !lockHeldByThisOrder;
+          !productHeldForPendingOrder(product.status, order.status);
 
         await tx.payment.create({
           data: {
@@ -167,11 +291,8 @@ export async function confirmValidatedPayment(
               buyerWallet: event.wallet.buyer_wallet,
             },
           });
-          return {
-            already_processed: false,
-            result: "payment_received_too_late",
-            order_status: "PAYMENT_RECEIVED_TOO_LATE",
-          };
+          logTransition("ORDER", order.id, order.status, "PAYMENT_RECEIVED_TOO_LATE");
+          return { kind: "received" as const };
         }
 
         await tx.order.update({
@@ -181,10 +302,13 @@ export async function confirmValidatedPayment(
             buyerWallet: event.wallet.buyer_wallet,
           },
         });
+        logTransition("ORDER", order.id, order.status, "PAID");
+
         await tx.product.update({
           where: { id: product.id },
           data: { status: "RESERVED" },
         });
+        logTransition("PRODUCT", product.id, product.status, "RESERVED");
 
         await tx.feedEvent.createMany({
           data: [
@@ -209,49 +333,83 @@ export async function confirmValidatedPayment(
           ],
         });
 
-        return { already_processed: false, result: "payment_validated", order_status: "PAID" };
+        if (tokenize) {
+          await tx.order.update({
+            where: { id: order.id },
+            data: { status: "TOKENIZED" },
+          });
+          logTransition("ORDER", order.id, "PAID", "TOKENIZED");
+          await tx.token.upsert({
+            where: { orderId: order.id },
+            create: { orderId: order.id, txHash: event.tx_hash },
+            update: {},
+          });
+          await tx.feedEvent.create({
+            data: {
+              type: "TOKEN_GENERATED",
+              orderId: order.id,
+              productId: product.id,
+              message: `Token generado para ${order.id}`,
+            },
+          });
+        }
+
+        await closeQueuedOrders(tx, product.id);
+
+        return { kind: "received" as const };
       },
       { isolationLevel: "Serializable" },
     );
 
-    if (tokenize && result.result === "payment_validated") {
-      await tokenizeOrder(event.order_id, event.token_id);
-      return { ...result, order_status: "TOKENIZED" };
+    if (outcome.kind === "duplicate") {
+      console.log(`[PAYMENT ${event.tx_hash}] already_processed result=${outcome.result}`);
+      return { already_processed: true, result: outcome.result };
     }
-
-    return result;
+    return { received: true };
   } catch (error) {
     if (isPrismaUniqueViolation(error)) {
-      return { already_processed: true, result: "already_processed" };
+      return alreadyProcessedForTx(event.tx_hash);
     }
     throw error;
   }
 }
 
-export async function rejectPayment(
-  event: PaymentRejectedEvent,
-): Promise<{ already_processed: boolean; result: string }> {
+export async function rejectPayment(event: PaymentRejectedEvent): Promise<PaymentWebhookResponse> {
   const prisma = getPrisma();
   await expireOrderIfNeeded(event.order_id);
 
+  if (event.tx_hash) {
+    const existing = await prisma.payment.findUnique({ where: { txHash: event.tx_hash } });
+    if (existing) {
+      return alreadyProcessedForTx(event.tx_hash);
+    }
+  }
+
   const order = await prisma.order.findUnique({ where: { id: event.order_id } });
   if (!order) {
-    throw new Error("ORDER_NOT_FOUND");
+    console.log(`[ORDER ${event.order_id}] payment_rejected ignored — order not found`);
+    return { received: true };
+  }
+
+  if (order.status === "CANCELLED") {
+    return { already_processed: true, result: "CANCELLED" };
   }
 
   if (order.status !== "PENDING_PAYMENT" && order.status !== "PAYMENT_DETECTED" && order.status !== "PAYMENT_VALIDATING") {
-    return { already_processed: true, result: "already_processed" };
+    console.log(`[ORDER ${order.id}] payment_rejected ignored — status=${order.status}`);
+    return { received: true };
   }
 
   await prisma.$transaction(async (tx) => {
     await tx.order.update({
       where: { id: order.id },
-      data: { status: "CANCELLED" },
+      data: { status: "CANCELLED", queuePosition: null },
     });
-    await releaseProduct(tx, order.productId, "PENDING_PAYMENT", "PAYMENT_FAILED");
+    logTransition("ORDER", order.id, order.status, "CANCELLED");
+    await promoteNextQueued(tx, order.productId);
   });
 
-  return { already_processed: false, result: event.reason };
+  return { received: true };
 }
 
 export function isRejectedEvent(body: PaymentValidatedEvent | PaymentRejectedEvent): body is PaymentRejectedEvent {

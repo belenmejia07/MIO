@@ -1,9 +1,11 @@
-import { RESERVATION_TIMEOUT_MS } from "@/lib/constants";
+import { PRODUCT_LOCK_STATUSES, RESERVATION_TIMEOUT_MS } from "@/lib/constants";
 import { isMockWdk, paymentNetwork, paymentToken, sellerWalletAddress } from "@/lib/flags";
 import { getPrisma } from "@/lib/prisma";
+import { retryOnPrismaAdapterError } from "@/lib/retry";
 import { toIso, toNumber } from "@/lib/serialize";
-import type { ClaimRequest, Order, PaymentInstructions, Product, ProductStatus } from "@/lib/types";
-import { confirmValidatedPayment, expireOrderIfNeeded, tokenizeOrder } from "@/lib/services/payments";
+import { logTransition } from "@/lib/state-log";
+import type { ClaimRequest, Order, PaymentInstructions, PendingPaymentOrder, Product, ProductStatus } from "@/lib/types";
+import { confirmValidatedPayment, expireOverdueOrdersForProduct, expireOverduePendingOrders, tokenizeOrder } from "@/lib/services/payments";
 
 type ProductRow = {
   id: string;
@@ -54,54 +56,105 @@ export function serializeOrder(row: OrderRow): Order {
 }
 
 export async function claimProduct(body: ClaimRequest): Promise<{ status: number; body: Order | { error: string } }> {
-  const prisma = getPrisma();
+  await expireOverdueOrdersForProduct(body.productId);
 
   try {
-    const order = await prisma.$transaction(async (tx) => {
+    const order = await retryOnPrismaAdapterError(() =>
+      getPrisma().$transaction(async (tx) => {
       const product = await tx.product.findUnique({ where: { id: body.productId } });
-      if (!product || product.status !== "ACTIVE_IN_LIVE") {
+      if (!product) {
         throw new Error("PRODUCT_NOT_AVAILABLE");
       }
 
-      const locked = await tx.product.updateMany({
-        where: { id: body.productId, status: "ACTIVE_IN_LIVE" },
+      const sold = PRODUCT_LOCK_STATUSES.includes(product.status as (typeof PRODUCT_LOCK_STATUSES)[number]);
+      if (sold) {
+        throw new Error("PRODUCT_NOT_AVAILABLE");
+      }
+
+      const existing = await tx.order.findFirst({
+        where: {
+          productId: body.productId,
+          buyerId: body.buyerId,
+          status: { in: ["PENDING_PAYMENT", "QUEUED"] },
+        },
+      });
+      if (existing) {
+        return existing;
+      }
+
+      const tookWindow = await tx.product.updateMany({
+        where: {
+          id: body.productId,
+          status: { in: ["AVAILABLE", "ACTIVE_IN_LIVE"] },
+        },
         data: { status: "PENDING_PAYMENT" },
       });
-      if (locked.count !== 1) {
+
+      if (tookWindow.count === 1) {
+        logTransition("PRODUCT", body.productId, product.status, "PENDING_PAYMENT");
+        const created = await tx.order.create({
+          data: {
+            productId: body.productId,
+            buyerId: body.buyerId,
+            buyerWallet: null,
+            priceAtClaim: product.price,
+            status: "PENDING_PAYMENT",
+            liveSessionId: body.liveSessionId,
+            expiresAt: new Date(Date.now() + RESERVATION_TIMEOUT_MS),
+          },
+        });
+        logTransition("ORDER", created.id, "CREATED", "PENDING_PAYMENT");
+        await tx.feedEvent.create({
+          data: {
+            type: "CLAIM_CREATED",
+            orderId: created.id,
+            productId: body.productId,
+            message: `${body.buyerId} reclamó ${body.productId}`,
+          },
+        });
+        await tx.feedEvent.create({
+          data: {
+            type: "ORDER_CREATED",
+            orderId: created.id,
+            productId: body.productId,
+            message: `Orden ${created.id} creada`,
+          },
+        });
+        return created;
+      }
+
+      const fresh = await tx.product.findUnique({ where: { id: body.productId } });
+      if (!fresh || PRODUCT_LOCK_STATUSES.includes(fresh.status as (typeof PRODUCT_LOCK_STATUSES)[number])) {
         throw new Error("PRODUCT_NOT_AVAILABLE");
       }
 
+      const queuedCount = await tx.order.count({
+        where: { productId: body.productId, status: "QUEUED" },
+      });
       const created = await tx.order.create({
         data: {
           productId: body.productId,
           buyerId: body.buyerId,
           buyerWallet: null,
           priceAtClaim: product.price,
-          status: "PENDING_PAYMENT",
+          status: "QUEUED",
           liveSessionId: body.liveSessionId,
-          expiresAt: new Date(Date.now() + RESERVATION_TIMEOUT_MS),
+          expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+          queuePosition: queuedCount + 1,
         },
       });
-
+      logTransition("ORDER", created.id, "CREATED", "QUEUED");
       await tx.feedEvent.create({
         data: {
-          type: "CLAIM_CREATED",
+          type: "QUEUE_JOINED",
           orderId: created.id,
           productId: body.productId,
-          message: `${body.buyerId} reclamó ${body.productId}`,
+          message: `${body.buyerId} se unió a la cola de ${body.productId} (posición ${queuedCount + 2})`,
         },
       });
-      await tx.feedEvent.create({
-        data: {
-          type: "ORDER_CREATED",
-          orderId: created.id,
-          productId: body.productId,
-          message: `Orden ${created.id} creada`,
-        },
-      });
-
-      return created;
-    });
+        return created;
+      }),
+    );
 
     if (isMockWdk()) {
       const orderId = order.id;
@@ -134,24 +187,45 @@ export async function claimProduct(body: ClaimRequest): Promise<{ status: number
   }
 }
 
-export async function getActiveProduct(_liveSessionId: string): Promise<Product | null> {
+export async function getActiveProduct(liveSessionId: string): Promise<Product | null> {
+  await expireOverduePendingOrders();
   const prisma = getPrisma();
+
+  if (liveSessionId) {
+    const claimed = await prisma.order.findFirst({
+      where: {
+        liveSessionId,
+        status: "PENDING_PAYMENT",
+      },
+      include: { product: true },
+      orderBy: { expiresAt: "desc" },
+    });
+    if (claimed?.product) {
+      return serializeProduct(claimed.product);
+    }
+  }
+
   const product = await prisma.product.findFirst({
     where: { status: "ACTIVE_IN_LIVE" },
+    orderBy: { id: "asc" },
   });
   return product ? serializeProduct(product) : null;
 }
 
 export async function getOrder(id: string): Promise<Order | null> {
   const prisma = getPrisma();
-  await expireOrderIfNeeded(id);
+  const existing = await prisma.order.findUnique({ where: { id } });
+  if (!existing) return null;
+  await expireOverdueOrdersForProduct(existing.productId);
   const order = await prisma.order.findUnique({ where: { id } });
   return order ? serializeOrder(order) : null;
 }
 
 export async function getPaymentInstructions(id: string): Promise<PaymentInstructions | null> {
   const prisma = getPrisma();
-  await expireOrderIfNeeded(id);
+  const existing = await prisma.order.findUnique({ where: { id } });
+  if (!existing) return null;
+  await expireOverdueOrdersForProduct(existing.productId);
   const order = await prisma.order.findUnique({ where: { id } });
   if (!order) return null;
   return {
@@ -159,6 +233,29 @@ export async function getPaymentInstructions(id: string): Promise<PaymentInstruc
     amount: toNumber(order.priceAtClaim),
     token: paymentToken(),
     network: paymentNetwork(),
+  };
+}
+
+export async function getPendingOrders(): Promise<{ orders: PendingPaymentOrder[] }> {
+  const prisma = getPrisma();
+  await expireOverduePendingOrders();
+
+  const rows = await prisma.order.findMany({
+    where: {
+      status: "PENDING_PAYMENT",
+      payment: null,
+    },
+    orderBy: { expiresAt: "asc" },
+  });
+
+  const seller_wallet = sellerWalletAddress();
+  return {
+    orders: rows.map((row) => ({
+      order_id: row.id,
+      expected_amount: toNumber(row.priceAtClaim),
+      seller_wallet,
+      expires_at: toIso(row.expiresAt),
+    })),
   };
 }
 

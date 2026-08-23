@@ -1,3 +1,4 @@
+import { expireOverduePendingOrders } from "@/lib/services/payments";
 import { getPrisma } from "@/lib/prisma";
 import { toIso } from "@/lib/serialize";
 import type { FeedEvent, QvacMode, QvacSuggestionPayload } from "@/lib/types";
@@ -7,6 +8,7 @@ export async function getLiveFeed(
   liveSessionId: string,
   since: string | null,
 ): Promise<{ events: FeedEvent[]; next_cursor: string }> {
+  await expireOverduePendingOrders();
   const prisma = getPrisma();
   const orders = await prisma.order.findMany({
     where: { liveSessionId },
