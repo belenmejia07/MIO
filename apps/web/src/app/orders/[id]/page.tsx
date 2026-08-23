@@ -79,8 +79,24 @@ function heroCopy(status: Order["status"], queuePosition?: number | null) {
         sub: "Otra persona completó la reserva antes.",
         tone: "error" as const,
       };
+    case "PAYMENT_RECEIVED_TOO_LATE":
+      return {
+        title: "El pago llegó tarde",
+        sub: "La ventana de reserva ya había cerrado.",
+        tone: "error" as const,
+      };
     case "CANCELLED":
-      return { title: "Esta orden fue cancelada", sub: "", tone: "error" as const };
+      return {
+        title: "Esta orden fue cancelada",
+        sub: "El pago no pudo validarse o se rechazó.",
+        tone: "error" as const,
+      };
+    case "REFUNDED":
+      return {
+        title: "Orden reembolsada",
+        sub: "El monto fue devuelto.",
+        tone: "error" as const,
+      };
     default:
       return { title: status, sub: "", tone: "info" as const };
   }

@@ -26,7 +26,8 @@ type OrderRow = {
   priceAtClaim: { toString(): string } | number;
   status: string;
   liveSessionId: string;
-  expiresAt: Date;
+  expiresAt: Date | null;
+  queuePosition?: number | null;
 };
 
 export function serializeProduct(row: ProductRow): Product {
@@ -43,15 +44,22 @@ export function serializeProduct(row: ProductRow): Product {
 }
 
 export function serializeOrder(row: OrderRow): Order {
+  const status = row.status as Order["status"];
+  const queued = status === "QUEUED";
+  const expiresRaw = row.expiresAt;
+  const farFuture =
+    expiresRaw != null && expiresRaw.getUTCFullYear() >= 2099;
+
   return {
     id: row.id,
     productId: row.productId,
     buyerId: row.buyerId,
     buyerWallet: row.buyerWallet,
     priceAtClaim: toNumber(row.priceAtClaim),
-    status: row.status as Order["status"],
+    status,
     liveSessionId: row.liveSessionId,
-    expiresAt: toIso(row.expiresAt),
+    expiresAt: queued || !expiresRaw || farFuture ? null : toIso(expiresRaw),
+    queuePosition: queued ? (row.queuePosition ?? null) : null,
   };
 }
 

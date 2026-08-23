@@ -6,6 +6,7 @@ import type {
   QvacSuggestionPayload,
 } from "./types";
 import { mockApi } from "./mockApi";
+import { normalizeOrder } from "./normalize";
 
 const useMock = () => process.env.NEXT_PUBLIC_USE_API_MOCK !== "false";
 
@@ -42,18 +43,22 @@ export const api = {
     return http(`/product/active?liveSessionId=${encodeURIComponent(liveSessionId)}`);
   },
 
-  claim(body: {
+  async claim(body: {
     productId: string;
     buyerId: string;
     liveSessionId: string;
   }): Promise<Order> {
-    if (useMock()) return mockApi.claim(body);
-    return http("/claim", { method: "POST", body: JSON.stringify(body) });
+    if (useMock()) return normalizeOrder(await mockApi.claim(body));
+    const order = await http<Order>("/claim", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return normalizeOrder(order);
   },
 
-  getOrder(id: string): Promise<Order> {
-    if (useMock()) return mockApi.getOrder(id);
-    return http(`/order/${id}`);
+  async getOrder(id: string): Promise<Order> {
+    if (useMock()) return normalizeOrder(await mockApi.getOrder(id));
+    return normalizeOrder(await http<Order>(`/order/${id}`));
   },
 
   getPaymentInstructions(id: string): Promise<PaymentInstructions> {

@@ -87,7 +87,7 @@ function LiveBuyerInner({ liveId }: { liveId: string }) {
       setOrderId(order.id);
       if (order.status === "QUEUED") {
         setExpiresAt(null);
-        setQueuePosition(order.queuePosition ?? 2);
+        setQueuePosition(order.queuePosition ?? 1);
         setRail("QUEUED");
       } else {
         setExpiresAt(order.expiresAt);
@@ -141,6 +141,7 @@ function LiveBuyerInner({ liveId }: { liveId: string }) {
         price={product?.price ?? 0}
         state={rail}
         expiresAt={expiresAt}
+        photoUrl={product?.photo_url}
         helpText={help}
         onPrimary={onPrimary}
       />

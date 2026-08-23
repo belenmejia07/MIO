@@ -9,6 +9,7 @@ type Props = {
   state: RailState;
   expiresAt?: string | null;
   helpText?: string | null;
+  photoUrl?: string | null;
   onPrimary: () => void;
 };
 
@@ -94,21 +95,35 @@ export function ProductRail({
   state,
   expiresAt,
   helpText,
+  photoUrl,
   onPrimary,
 }: Props) {
   const timer = useShortTimer(state === "PENDING" ? expiresAt : null);
   const badge = BADGE[state];
   const cta = CTA[state];
+  const showPhoto = Boolean(photoUrl && photoUrl.startsWith("http"));
 
   return (
     <section className="shrink-0 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-7 py-5">
-      <div className="mb-2 flex items-start justify-between gap-4">
-        <h2 className="font-[family-name:var(--font-display)] text-[28px] font-semibold leading-tight text-[var(--color-ink)]">
-          {line}
-        </h2>
-        <p className="shrink-0 text-[28px] font-bold tabular-nums text-[var(--color-ink)]">
-          {price} USD₮
-        </p>
+      <div className="mb-2 flex items-start gap-4">
+        {showPhoto ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={photoUrl!}
+            alt=""
+            className="h-[72px] w-[72px] shrink-0 rounded-lg object-cover"
+          />
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-4">
+            <h2 className="font-[family-name:var(--font-display)] text-[28px] font-semibold leading-tight text-[var(--color-ink)]">
+              {line}
+            </h2>
+            <p className="shrink-0 text-[28px] font-bold tabular-nums text-[var(--color-ink)]">
+              {price} USD₮
+            </p>
+          </div>
+        </div>
       </div>
 
       <p className={`mb-1 flex items-center gap-2 text-sm font-medium ${badge.className}`}>

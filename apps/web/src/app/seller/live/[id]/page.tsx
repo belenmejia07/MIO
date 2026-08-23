@@ -2,10 +2,37 @@
 
 import { use, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import type { FeedEvent, Product, QvacSuggestionPayload } from "@/lib/types";
+import type { FeedEvent, FeedEventType, Product, ProductStatus, QvacSuggestionPayload } from "@/lib/types";
 import { productLine } from "@/lib/types";
 import { LiveHeader } from "@/components/live/LiveHeader";
 import { LiveVideo } from "@/components/live/LiveVideo";
+
+function statusTone(status: ProductStatus) {
+  if (status === "RESERVED" || status === "SOLD") return "text-[var(--color-success)]";
+  if (status === "PENDING_PAYMENT") return "text-[var(--color-warning)]";
+  if (status === "ACTIVE_IN_LIVE" || status === "AVAILABLE") return "text-[var(--color-info)]";
+  return "text-[var(--color-muted)]";
+}
+
+function eventLabel(type: FeedEventType) {
+  switch (type) {
+    case "QUEUE_JOINED":
+      return "COLA";
+    case "QUEUE_ADVANCED":
+      return "AVANCE";
+    case "CLAIM_CREATED":
+    case "ORDER_CREATED":
+      return "CLAIM";
+    case "PAYMENT_VALIDATED":
+    case "RESERVATION_CONFIRMED":
+    case "TOKEN_GENERATED":
+      return "RESERVA";
+    case "ORDER_EXPIRED":
+      return "EXPIRÓ";
+    default:
+      return "EVENTO";
+  }
+}
 
 export default function SellerLivePage({
   params,
@@ -65,6 +92,7 @@ export default function SellerLivePage({
   }
 
   const topCandidate = qvac?.candidate_products?.[0];
+  const reserved = product?.status === "RESERVED" || product?.status === "SOLD";
 
   return (
     <div className="flex h-dvh flex-col bg-[var(--color-bg)]">
@@ -80,11 +108,26 @@ export default function SellerLivePage({
             </p>
             {product ? (
               <>
-                <p className="mt-1 font-[family-name:var(--font-display)] text-xl font-semibold">
-                  {productLine(product)}
-                </p>
-                <p className="text-lg font-bold">{product.price} USD₮</p>
-                <p className="mt-1 text-sm text-[var(--color-muted)]">Status: {product.status}</p>
+                <div className="mt-2 flex gap-3">
+                  {product.photo_url?.startsWith("http") ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={product.photo_url}
+                      alt=""
+                      className="h-16 w-16 rounded-lg object-cover"
+                    />
+                  ) : null}
+                  <div className="min-w-0">
+                    <p className="font-[family-name:var(--font-display)] text-xl font-semibold">
+                      {productLine(product)}
+                    </p>
+                    <p className="text-lg font-bold">{product.price} USD₮</p>
+                    <p className={`mt-1 text-sm font-semibold ${statusTone(product.status)}`}>
+                      {reserved ? "✓ " : ""}
+                      {product.status}
+                    </p>
+                  </div>
+                </div>
               </>
             ) : (
               <p className="text-sm text-[var(--color-muted)]">Cargando…</p>
@@ -131,11 +174,16 @@ export default function SellerLivePage({
               ) : (
                 events.map((e) => (
                   <li key={e.id} className="text-sm">
-                    <span className="font-mono text-xs text-[var(--color-muted)]">
-                      {new Date(e.timestamp).toLocaleTimeString("es-BO", {
-                        hour12: false,
-                      })}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs text-[var(--color-muted)]">
+                        {new Date(e.timestamp).toLocaleTimeString("es-BO", {
+                          hour12: false,
+                        })}
+                      </span>
+                      <span className="rounded bg-[var(--color-bg)] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--color-muted)]">
+                        {eventLabel(e.type)}
+                      </span>
+                    </div>
                     <p className="font-medium text-[var(--color-ink)]">{e.message}</p>
                   </li>
                 ))

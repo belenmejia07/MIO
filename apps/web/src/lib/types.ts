@@ -62,7 +62,7 @@ export interface Order {
   liveSessionId: string;
   /** null mientras QUEUED; se setea al promover a PENDING_PAYMENT */
   expiresAt: string | null;
-  /** posición en cola (arranca en 2; el que paga cuenta como 1). null fuera de QUEUED */
+  /** 1 = primero en cola (quien paga no usa este campo). null fuera de QUEUED */
   queuePosition?: number | null;
 }
 

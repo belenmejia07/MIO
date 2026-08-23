@@ -15,7 +15,7 @@ const DEMO_PRODUCT: Product = {
   size: "M",
   price: 15,
   status: "ACTIVE_IN_LIVE",
-  photo_url: "",
+  photo_url: "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=200&h=200&fit=crop",
 };
 
 const SELLER_WALLET = "0xABC123def4567890000000000000000000000789";
@@ -135,7 +135,7 @@ function promoteNextFromQueue() {
   s.product.status = "PENDING_PAYMENT";
   pushFeed("QUEUE_ADVANCED", next, `${next.buyerId} avanzó al pago (orden ${next.id})`);
   for (const q of queuedOrders()) {
-    if (q.queuePosition != null && q.queuePosition > 2) {
+    if (q.queuePosition != null && q.queuePosition > 1) {
       q.queuePosition -= 1;
       pushFeed("QUEUE_ADVANCED", q, `${q.buyerId} subió a posición ${q.queuePosition}`);
     }
@@ -196,7 +196,7 @@ export const mockApi = {
     const payer = pendingPayer();
     if (payer) {
       const queuedCount = queuedOrders().length;
-      const displayPosition = queuedCount + 2;
+      const queuePosition = queuedCount + 1; // Karen: 1 = primero esperando
       const order: Order = {
         id: `ORDER-${10000 + s.orders.size + 1}`,
         productId: input.productId,
@@ -206,13 +206,13 @@ export const mockApi = {
         status: "QUEUED",
         liveSessionId: input.liveSessionId,
         expiresAt: null,
-        queuePosition: displayPosition,
+        queuePosition,
       };
       s.orders.set(order.id, order);
       pushFeed(
         "QUEUE_JOINED",
         order,
-        `${order.buyerId} se unió a la cola de ${order.productId} (posición ${displayPosition})`,
+        `${order.buyerId} se unió a la cola de ${order.productId} (posición ${queuePosition})`,
       );
       return { ...order };
     }

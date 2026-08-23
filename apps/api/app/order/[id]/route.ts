@@ -12,7 +12,11 @@ export function OPTIONS() {
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   if (isMockApi()) {
-    return json(mockGetOrder(id));
+    try {
+      return json(mockGetOrder(id));
+    } catch {
+      return json({ error: "NOT_FOUND" }, 404);
+    }
   }
   const order = await getOrder(id);
   if (!order) {
