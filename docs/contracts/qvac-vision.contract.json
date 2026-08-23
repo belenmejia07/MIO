@@ -1,0 +1,50 @@
+{
+  "contract_name": "qvac-vision",
+  "version": "1.0",
+  "description": "Contrato entre el pipeline QVAC (Belen) y el matcher de catalogo (Luna), y entre el matcher y el backend (Karen).",
+
+  "input_from_qvac": {
+    "description": "Lo que Belen entrega desde POST /qvac/recognize-frame hacia el matcher",
+    "example": {
+      "session_id": "LIVE-001",
+      "frame_id": "frame-0042",
+      "timestamp": "2026-08-22T15:42:31.204Z",
+      "category": "polera",
+      "color": "gris",
+      "confidence": 0.87
+    },
+    "fields": {
+      "session_id": "string, id de la sesion live activa",
+      "frame_id": "string, id unico del frame analizado",
+      "timestamp": "string ISO 8601",
+      "category": "string, minusculas, coincide con category del catalogo",
+      "color": "string, minusculas, coincide con color del catalogo",
+      "confidence": "number entre 0 y 1"
+    }
+  },
+
+  "output_to_backend": {
+    "description": "Lo que el matcher (Luna) entrega hacia el backend/panel de vendedora (Karen)",
+    "example": {
+      "session_id": "LIVE-001",
+      "frame_id": "frame-0042",
+      "status": "SUGGESTION",
+      "candidate_products": [
+        { "product_id": "PRENDA-004", "match_score": 0.87 },
+        { "product_id": "PRENDA-005", "match_score": 0.87 }
+      ],
+      "reason": null
+    },
+    "fields": {
+      "status": "uno de: AUTO_MATCH | SUGGESTION | MANUAL_REQUIRED",
+      "candidate_products": "array de {product_id, match_score}; vacio si MANUAL_REQUIRED",
+      "reason": "string opcional, solo presente cuando no hay match o confidence bajo"
+    },
+    "confidence_rules": {
+      "AUTO_MATCH": "confidence >= 0.90 Y exactamente 1 candidato en catalogo",
+      "SUGGESTION": "0.70 <= confidence < 0.90, O confidence >= 0.90 con mas de 1 candidato",
+      "MANUAL_REQUIRED": "confidence < 0.70, O sin candidatos en catalogo"
+    },
+    "hard_rule": "candidate_products NUNCA incluye precio ni stock inventado por la IA -- solo product_id y match_score. Precio y stock los resuelve el backend con el product_id."
+  }
+}
