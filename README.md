@@ -1,4 +1,4 @@
-# ¡Mío! 🛍️
+﻿# ¡Mío! 🛍️
 
 Plataforma de venta de ropa en vivo (*live shopping*) con reconocimiento
 automático de prendas por visión artificial y pagos en USD₮ verificados
