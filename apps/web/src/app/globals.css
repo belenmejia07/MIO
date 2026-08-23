@@ -1,0 +1,32 @@
+@import "tailwindcss";
+@import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Manrope:wght@400;500;600;700&display=swap");
+
+@theme {
+  --color-bg: #f6f3ee;
+  --color-surface: #ffffff;
+  --color-video: #1a1816;
+  --color-ink: #181818;
+  --color-muted: #6b6b6b;
+  --color-border: #e4e0da;
+  --color-primary: #e5483f;
+  --color-primary-hover: #c93d36;
+  --color-success: #18875b;
+  --color-warning: #b7791f;
+  --color-error: #c83c3c;
+  --color-info: #4263a3;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
