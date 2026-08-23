@@ -1,2 +1,6 @@
 luna
 main
+venvmio/
+*.mp4
+__pycache__/
+*.pyc
