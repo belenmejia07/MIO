@@ -37,15 +37,13 @@ export function getPrisma(): PrismaClient {
   }
 
   const connectionString = pgConnectionString(raw);
-  const pool = new Pool({ connectionString });
+  const pool = globalForPrisma.pgPool ?? new Pool({ connectionString, max: 1 });
   const prisma = new PrismaClient({
     adapter: new PrismaPg(pool),
   });
 
-  if (process.env.NODE_ENV !== "production") {
-    globalForPrisma.prisma = prisma;
-    globalForPrisma.pgPool = pool;
-  }
+  globalForPrisma.prisma = prisma;
+  globalForPrisma.pgPool = pool;
 
   return prisma;
 }

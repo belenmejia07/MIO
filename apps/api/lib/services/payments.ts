@@ -338,7 +338,6 @@ export async function confirmValidatedPayment(
 
         return { kind: "received" as const };
       },
-      { isolationLevel: "Serializable" },
     );
 
     if (outcome.kind === "duplicate") {
