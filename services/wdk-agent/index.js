@@ -71,7 +71,7 @@ async function startAgent() {
                     
                      console.log("Ejecutando CLI de WDK para buscar pagos...");
                     
-                    const comandoCLI = `wdk get transfers --address ${address} --json`; 
+                    const comandoCLI = `npx wdk get history --network sepolia --token usdt --json`;
                     const { stdout, stderr } = await execPromise(comandoCLI);
 
                     if (stderr) {
