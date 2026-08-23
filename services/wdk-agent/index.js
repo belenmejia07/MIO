@@ -1,4 +1,7 @@
 // services/wdk-agent/index.js
+import crypto from 'crypto';
+import { exec } from 'child_process';
+import util from 'util';
 import WDK from '@tetherto/wdk';
 import WalletManagerEvm from '@tetherto/wdk-wallet-evm';
 
@@ -8,6 +11,16 @@ const POLLING_INTERVAL = 5000;
 const MOCK_WDK = process.env.MOCK_WDK === 'true';
 const processedTransactions = new Set();
 
+const execPromise = util.promisify(exec);
+
+
+function generarTokenReserva(order_id, product_id, buyer_wallet, tx_hash, timestamp) {
+
+    const rawData = `${order_id}|${product_id}|${buyer_wallet}|${tx_hash}|${timestamp}`;
+    const reservationHash = crypto.createHash('sha256').update(rawData).digest('hex');
+    console.log(`[TOKENIZACIÓN] Hash generado: 0x${reservationHash}`);
+    return `0x${reservationHash}`;
+}
 console.log(" Iniciando Agente WDK de Tether");
 
 async function startAgent() {
@@ -19,15 +32,17 @@ async function startAgent() {
             console.log("Buscando nuevas transacciones...");
             
             if (MOCK_WDK) {
+                const currentTimestamp = new Date().toISOString();
                 const mockPayment = {
                     order_id: "ORD-123", 
                     product_id: "PRENDA-023",
                     amount: "15",
                     tx_hash: `0xabc123simulacion_${Date.now()}`,
                     token_id: "USDT",
-                    timestamp: new Date().toISOString(),
-                    buyer_wallet: "0xCompradorPrueba..."
-                };
+                    timestamp: currentTimestamp,
+                    buyer_wallet: "0xCompradorPrueba...",
+                    reservation_hash: generarTokenReserva("ORD-123", "PRENDA-023", "0xCompradorPrueba", `0xabc123simulacion_${Date.now()}`, currentTimestamp)
+                }; 
 
                 await notificarBackend(mockPayment);
             } else { 
@@ -53,11 +68,17 @@ async function startAgent() {
                         expected_amount: "15", 
                         buyer_wallet: "0xAddressDeTuCompradoraDePrueba" 
                     };
+                    
+                     console.log("Ejecutando CLI de WDK para buscar pagos...");
+                    
+                    const comandoCLI = `wdk get transfers --address ${address} --json`; 
+                    const { stdout, stderr } = await execPromise(comandoCLI);
 
-                    const transfers = await account.getTransfers({
-                        direction: 'incoming',
-                        limit: 10
-                    });
+                    if (stderr) {
+                        console.error("Advertencia del CLI:", stderr);
+                    }
+
+                    const transfers = JSON.parse(stdout);
 
                     for (const tx of transfers) {
                         const txHash = tx.hash || tx.transactionHash; 
@@ -87,8 +108,18 @@ async function startAgent() {
                         if (isFromBuyer && isUSDT && isExactAmount) {
                             console.log(`¡Pago válido encontrado y verificado on-chain! Hash: ${txHash}`);
                             
-                            // Marcamos como procesada (Idempotencia)
+                            // Procesada (Idempotencia)
                             processedTransactions.add(txHash);
+
+                            const currentTimestamp = new Date().toISOString();
+
+                            const reservationHash = generarTokenReserva(
+                                pendingOrder.order_id,
+                                pendingOrder.product_id,
+                                tx.from,
+                                txHash,
+                                currentTimestamp
+                            );
 
                             const verifiedPayment = {
                                 order_id: pendingOrder.order_id,
@@ -96,11 +127,12 @@ async function startAgent() {
                                 amount: pendingOrder.expected_amount,
                                 tx_hash: txHash,
                                 token_id: "USDT",
-                                timestamp: new Date().toISOString(),
-                                buyer_wallet: tx.from
+                                timestamp: currentTimestamp,
+                                buyer_wallet: tx.from,
+                                reservation_hash: reservationHash
                             };
 
-                            // Disparamos la reserva notificando al backend
+                            // Disparamos la reserva al backend
                             await notificarBackend(verifiedPayment);
                         }
                     }
