@@ -3,6 +3,8 @@ import { isMockApi } from "@/lib/flags";
 import { mockActiveProduct } from "@/lib/mock/handlers";
 import { getActiveProduct } from "@/lib/services/orders";
 
+export const dynamic = "force-dynamic";
+
 export function OPTIONS() {
   return options();
 }
@@ -14,7 +16,7 @@ export async function GET(request: Request) {
   }
   const product = await getActiveProduct(liveSessionId);
   if (!product) {
-    return json({ error: "NO_ACTIVE_PRODUCT" }, 404);
+    return json({ error: "PRODUCT_NOT_AVAILABLE" }, 404);
   }
   return json(product);
 }

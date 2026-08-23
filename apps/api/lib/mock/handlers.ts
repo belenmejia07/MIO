@@ -22,7 +22,23 @@ const MOCK_PRODUCT: Product = {
   photo_url: "https://...",
 };
 
-const MOCK_ORDER_BASE: Order = {
+const MOCK_QVAC: QvacSuggestionPayload = {
+  timestamp: "2026-08-22T15:41:02Z",
+  mode: "SUGGESTION",
+  candidate_products: [{ product_id: "PRENDA-023", match_score: 0.82 }],
+};
+
+const MOCK_FEED_EVENT = {
+  id: "evt_001",
+  timestamp: "2026-08-22T15:42:31Z",
+  type: "CLAIM_CREATED" as const,
+  orderId: "ORDER-10045",
+  productId: "PRENDA-023",
+  message: "Alguien reclamó PRENDA-023",
+};
+
+let activeProduct: Product = { ...MOCK_PRODUCT };
+let lastClaim: Order = {
   id: "ORDER-10045",
   productId: "PRENDA-023",
   buyerId: "USER-52",
@@ -32,19 +48,9 @@ const MOCK_ORDER_BASE: Order = {
   liveSessionId: "LIVE-01",
   expiresAt: "2026-08-22T15:44:34Z",
 };
-
-const MOCK_QVAC: QvacSuggestionPayload = {
-  timestamp: "2026-08-22T15:41:02Z",
-  mode: "SUGGESTION",
-  candidate_products: [{ product_id: "PRENDA-023", match_score: 0.82 }],
-};
-
-let lastClaim: Order = {
-  ...MOCK_ORDER_BASE,
-  expiresAt: toIso(new Date(Date.now() + RESERVATION_TIMEOUT_MS)),
-};
 let claimedAtMs = Date.now();
 let lastQvac: QvacSuggestionPayload | null = isMockQvac() ? MOCK_QVAC : null;
+let processedTxHashes = new Set<string>();
 
 function mockOrderStatus(): Order["status"] {
   if (!isMockWdk()) return lastClaim.status;
@@ -74,45 +80,47 @@ export function mockClaim(body: ClaimRequest): { status: number; body: Order | {
 }
 
 export function mockActiveProduct(): Product {
-  return MOCK_PRODUCT;
+  return activeProduct;
 }
 
 export function mockGetOrder(id: string): Order {
+  const status = mockOrderStatus();
   return {
     ...lastClaim,
     id,
-    status: mockOrderStatus(),
-    buyerWallet: mockOrderStatus() === "PENDING_PAYMENT" ? null : "0xBUYER",
+    status,
+    buyerWallet: status === "PENDING_PAYMENT" ? null : lastClaim.buyerWallet ?? "0xBUYER",
   };
 }
 
-export function mockFeed(since: string | null): { events: unknown[]; next_cursor: string } {
+export function mockFeed(since: string | null): { events: typeof MOCK_FEED_EVENT[]; next_cursor: string } {
   const event = {
-    id: "evt_001",
-    timestamp: "2026-08-22T15:42:31Z",
-    type: "CLAIM_CREATED",
+    ...MOCK_FEED_EVENT,
     orderId: lastClaim.id,
     productId: lastClaim.productId,
-    message: "Alguien reclamó PRENDA-023",
   };
   const events = !since || since < event.timestamp ? [event] : [];
   return {
     events,
-    next_cursor: events[0]?.timestamp ?? since ?? event.timestamp,
+    next_cursor: events.at(-1)?.timestamp ?? since ?? event.timestamp,
   };
 }
 
 export function mockSetActiveProduct(productId: string): Product {
-  return { ...MOCK_PRODUCT, id: productId };
+  activeProduct = { ...MOCK_PRODUCT, id: productId, status: "ACTIVE_IN_LIVE" };
+  return activeProduct;
 }
 
-export function mockPostQvac(liveId: string, body: { mode: QvacSuggestionPayload["mode"]; candidate_products: QvacSuggestionPayload["candidate_products"] }): QvacSuggestionPayload {
+export function mockPostQvac(
+  liveId: string,
+  body: { mode: QvacSuggestionPayload["mode"]; candidate_products: QvacSuggestionPayload["candidate_products"] },
+): QvacSuggestionPayload {
+  void liveId;
   lastQvac = {
     timestamp: toIso(new Date()),
     mode: body.mode,
     candidate_products: body.candidate_products,
   };
-  void liveId;
   return lastQvac;
 }
 
@@ -124,7 +132,7 @@ export function mockPaymentInstructions(orderId: string): PaymentInstructions {
   void orderId;
   return {
     wallet_address: "0x...",
-    amount: 15,
+    amount: lastClaim.priceAtClaim,
     token: "USDT",
     network: "sepolia",
   };
@@ -135,8 +143,26 @@ export function mockPaymentWebhook(body: PaymentValidatedEvent | PaymentRejected
   result: string;
 } {
   if ("reason" in body) {
+    lastClaim = { ...lastClaim, status: "CANCELLED" };
     return { already_processed: false, result: "payment_rejected" };
   }
+
+  if (processedTxHashes.has(body.tx_hash)) {
+    return { already_processed: true, result: "already_processed" };
+  }
+  processedTxHashes.add(body.tx_hash);
+
+  if (lastClaim.status === "PAID" || lastClaim.status === "TOKENIZED") {
+    lastClaim = {
+      ...lastClaim,
+      id: body.order_id,
+      productId: body.product_id,
+      buyerWallet: body.wallet.buyer_wallet,
+      status: "PAYMENT_RECEIVED_TOO_LATE",
+    };
+    return { already_processed: false, result: "payment_received_too_late" };
+  }
+
   lastClaim = {
     ...lastClaim,
     id: body.order_id,

@@ -1,29 +1,28 @@
 import { json, options, readJson } from "@/lib/http";
 import { isMockApi } from "@/lib/flags";
 import { mockPaymentWebhook } from "@/lib/mock/handlers";
-import { confirmValidatedPayment, isRejectedEvent, rejectPayment } from "@/lib/services/payments";
-import type { PaymentRejectedEvent, PaymentValidatedEvent } from "@/lib/types";
+import { confirmValidatedPayment, rejectPayment } from "@/lib/services/payments";
+import { parsePaymentWebhook } from "@/lib/webhook";
+
+export const dynamic = "force-dynamic";
 
 export function OPTIONS() {
   return options();
 }
 
 export async function POST(request: Request) {
-  const body = await readJson<PaymentValidatedEvent | PaymentRejectedEvent>(request);
+  const body = await readJson<unknown>(request);
+  const parsed = parsePaymentWebhook(body);
 
   if (isMockApi()) {
-    return json(mockPaymentWebhook(body));
+    return json(mockPaymentWebhook(parsed.event));
   }
 
-  try {
-    if (isRejectedEvent(body)) {
-      return json(await rejectPayment(body));
-    }
-    return json(await confirmValidatedPayment(body));
-  } catch (error) {
-    if (error instanceof Error && error.message === "ORDER_NOT_FOUND") {
-      return json({ error: "ORDER_NOT_FOUND" }, 404);
-    }
-    throw error;
+  if (parsed.kind === "rejected") {
+    const result = await rejectPayment(parsed.event);
+    return json(result);
   }
+
+  const result = await confirmValidatedPayment(parsed.event);
+  return json(result);
 }

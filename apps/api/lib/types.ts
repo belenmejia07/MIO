@@ -58,6 +58,24 @@ export interface Order {
   expiresAt: string;
 }
 
+export interface Payment {
+  id: string;
+  orderId: string;
+  amount: number;
+  txHash: string;
+  token: string;
+  network: string;
+  confirmed: boolean;
+  timestamp: string;
+}
+
+export interface TokenRecord {
+  id: string;
+  orderId: string;
+  txHash: string;
+  createdAt: string;
+}
+
 export interface FeedEvent {
   id: string;
   timestamp: string;

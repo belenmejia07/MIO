@@ -3,7 +3,7 @@ import { isMockWdk, paymentNetwork, paymentToken, sellerWalletAddress } from "@/
 import { getPrisma } from "@/lib/prisma";
 import { toIso, toNumber } from "@/lib/serialize";
 import type { ClaimRequest, Order, PaymentInstructions, Product, ProductStatus } from "@/lib/types";
-import { confirmValidatedPayment, expireOrderIfNeeded } from "@/lib/services/payments";
+import { confirmValidatedPayment, expireOrderIfNeeded, tokenizeOrder } from "@/lib/services/payments";
 
 type ProductRow = {
   id: string;
@@ -105,20 +105,24 @@ export async function claimProduct(body: ClaimRequest): Promise<{ status: number
 
     if (isMockWdk()) {
       const orderId = order.id;
+      const mockEvent = {
+        order_id: orderId,
+        product_id: body.productId,
+        amount: toNumber(order.priceAtClaim),
+        tx_hash: `mock-tx-${orderId}`,
+        token_id: `mock-token-${orderId}`,
+        timestamp: toIso(new Date()),
+        wallet: {
+          buyer_wallet: "0xMOCKBUYER",
+          seller_wallet: sellerWalletAddress(),
+        },
+      };
       setTimeout(() => {
-        void confirmValidatedPayment({
-          order_id: orderId,
-          product_id: body.productId,
-          amount: toNumber(order.priceAtClaim),
-          tx_hash: `mock-tx-${orderId}`,
-          token_id: `mock-token-${orderId}`,
-          timestamp: toIso(new Date()),
-          wallet: {
-            buyer_wallet: "0xMOCKBUYER",
-            seller_wallet: sellerWalletAddress(),
-          },
-        });
+        void confirmValidatedPayment(mockEvent, { tokenize: false });
       }, 800);
+      setTimeout(() => {
+        void tokenizeOrder(orderId, mockEvent.token_id);
+      }, 2000);
     }
 
     return { status: 200, body: serializeOrder(order) };

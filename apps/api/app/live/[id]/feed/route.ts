@@ -3,6 +3,8 @@ import { isMockApi } from "@/lib/flags";
 import { mockFeed } from "@/lib/mock/handlers";
 import { getLiveFeed } from "@/lib/services/live";
 
+export const dynamic = "force-dynamic";
+
 export function OPTIONS() {
   return options();
 }

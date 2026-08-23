@@ -3,6 +3,8 @@ import { isMockApi } from "@/lib/flags";
 import { mockGetOrder } from "@/lib/mock/handlers";
 import { getOrder } from "@/lib/services/orders";
 
+export const dynamic = "force-dynamic";
+
 export function OPTIONS() {
   return options();
 }
@@ -14,7 +16,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   }
   const order = await getOrder(id);
   if (!order) {
-    return json({ error: "ORDER_NOT_FOUND" }, 404);
+    return json({ error: "NOT_FOUND" }, 404);
   }
   return json(order);
 }

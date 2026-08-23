@@ -4,6 +4,8 @@ import { mockGetQvac, mockPostQvac } from "@/lib/mock/handlers";
 import { getQvacSuggestion, saveQvacSuggestion } from "@/lib/services/live";
 import type { QvacMode, QvacSuggestionPayload } from "@/lib/types";
 
+export const dynamic = "force-dynamic";
+
 export function OPTIONS() {
   return options();
 }
@@ -26,5 +28,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (isMockApi()) {
     return json(mockPostQvac(id, body));
   }
-  return json(await saveQvacSuggestion(id, body));
+  return json(await saveQvacSuggestion(id, { mode: body.mode, candidate_products: body.candidate_products }));
 }
