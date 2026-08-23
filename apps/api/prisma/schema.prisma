@@ -1,0 +1,74 @@
+// schema.prisma — base definida por Leandro, corregida para Prisma 7
+// (url movido a prisma.config.ts) + FeedEvent/QvacSuggestion agregados por Karen
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Product {
+  id       String  @id @default(uuid())
+  type     String
+  brand    String?
+  color    String?
+  size     String?
+  price    Decimal
+  status   String  @default("AVAILABLE") // AVAILABLE, ACTIVE_IN_LIVE, PENDING_PAYMENT, RESERVED, SOLD, SHIPPED, DELIVERED
+  photoUrl String? // agregado — usado por GET /product/active
+  orders   Order[]
+}
+
+model Order {
+  id            String   @id @default(uuid())
+  productId     String
+  buyerId       String // ID del usuario en nuestro sistema
+  buyerWallet   String? // Opcional: se llena cuando el agente de Mateo valida el pago
+  priceAtClaim  Decimal
+  status        String   @default("PENDING_PAYMENT") // ver máquina de estados completa en docs/contract.md
+  expiresAt     DateTime
+  liveSessionId String
+  product       Product  @relation(fields: [productId], references: [id])
+  payment       Payment?
+}
+
+model Payment {
+  id        String   @id @default(uuid())
+  orderId   String   @unique
+  amount    Decimal
+  txHash    String   @unique
+  token     String
+  network   String
+  confirmed Boolean  @default(false)
+  timestamp DateTime @default(now())
+  order     Order    @relation(fields: [orderId], references: [id])
+}
+
+model Token {
+  id        String   @id @default(uuid())
+  orderId   String   @unique
+  txHash    String
+  createdAt DateTime @default(now())
+}
+
+// Agregado por Karen — necesario para GET /live/:id/feed
+model FeedEvent {
+  id        String   @id @default(uuid())
+  timestamp DateTime @default(now())
+  type      String // CLAIM_CREATED | ORDER_CREATED | PAYMENT_DETECTED | PAYMENT_VALIDATED | RESERVATION_CONFIRMED | TOKEN_GENERATED | ORDER_EXPIRED
+  orderId   String
+  productId String
+  message   String
+}
+
+// Agregado por Karen — necesario para POST/GET /live/:id/qvac-suggestion
+// Última sugerencia por live_session_id, se sobreescribe, no es historial.
+model QvacSuggestion {
+  liveSessionId     String   @id
+  timestamp         DateTime @default(now()) // generado por el backend al recibir el POST, no lo manda Luna
+  mode              String // AUTO_MATCH | SUGGESTION | MANUAL_REQUIRED — confirmado con Luna, no "status"
+  candidateProducts Json // [{ product_id, match_score }]
+}
