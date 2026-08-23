@@ -70,6 +70,16 @@ function pushFeed(type: FeedEvent["type"], order: Order, message: string) {
   return evt;
 }
 
+function pendingPayer(): Order | undefined {
+  return [...store().orders.values()].find((o) => o.status === "PENDING_PAYMENT");
+}
+
+function queuedOrders(): Order[] {
+  return [...store().orders.values()]
+    .filter((o) => o.status === "QUEUED")
+    .sort((a, b) => (a.queuePosition ?? 99) - (b.queuePosition ?? 99));
+}
+
 function advanceOrderMock(orderId: string) {
   const s = store();
   const steps: {
@@ -96,14 +106,42 @@ function advanceOrderMock(orderId: string) {
     setTimeout(() => {
       const current = s.orders.get(orderId);
       if (!current || current.status === "EXPIRED" || current.status === "CANCELLED") return;
+      if (current.status === "QUEUED" || current.status === "PRODUCT_UNAVAILABLE") return;
       current.status = step.status;
       if (step.status === "PAID" || step.status === "TOKENIZED") {
         s.product.status = "RESERVED";
         s.lockedByWinner = true;
+        for (const q of queuedOrders()) {
+          q.status = "PRODUCT_UNAVAILABLE";
+          q.queuePosition = null;
+          pushFeed("ORDER_EXPIRED", q, `Producto ya no disponible para ${q.buyerId}`);
+        }
       }
       if (step.feed) pushFeed(step.feed.type, current, step.feed.message);
     }, step.delay);
   }
+}
+
+function promoteNextFromQueue() {
+  const s = store();
+  const next = queuedOrders()[0];
+  if (!next) {
+    if (!s.lockedByWinner) s.product.status = "ACTIVE_IN_LIVE";
+    return;
+  }
+  next.status = "PENDING_PAYMENT";
+  next.expiresAt = plusSeconds(120);
+  next.queuePosition = null;
+  s.product.status = "PENDING_PAYMENT";
+  pushFeed("QUEUE_ADVANCED", next, `${next.buyerId} avanzó al pago (orden ${next.id})`);
+  for (const q of queuedOrders()) {
+    if (q.queuePosition != null && q.queuePosition > 2) {
+      q.queuePosition -= 1;
+      pushFeed("QUEUE_ADVANCED", q, `${q.buyerId} subió a posición ${q.queuePosition}`);
+    }
+  }
+  advanceOrderMock(next.id);
+  watchExpiry(next.id);
 }
 
 function watchExpiry(orderId: string) {
@@ -114,8 +152,8 @@ function watchExpiry(orderId: string) {
     if (order.status !== "PENDING_PAYMENT") return;
     if (Date.now() >= new Date(order.expiresAt).getTime()) {
       order.status = "EXPIRED";
-      if (!s.lockedByWinner) s.product.status = "ACTIVE_IN_LIVE";
       pushFeed("ORDER_EXPIRED", order, "Se agotó el tiempo de pago");
+      promoteNextFromQueue();
       return;
     }
     setTimeout(tick, 1000);
@@ -134,10 +172,49 @@ export const mockApi = {
     liveSessionId: string;
   }): Promise<Order> {
     const s = store();
-    if (s.lockedByWinner || s.product.status === "RESERVED") {
+
+    if (input.productId === "PRENDA-UNAVAILABLE") {
       const err = new Error("PRODUCT_NOT_AVAILABLE") as Error & { status: number };
       err.status = 409;
       throw err;
+    }
+
+    if (s.lockedByWinner || s.product.status === "RESERVED" || s.product.status === "SOLD") {
+      const err = new Error("PRODUCT_NOT_AVAILABLE") as Error & { status: number };
+      err.status = 409;
+      throw err;
+    }
+
+    const existing = [...s.orders.values()].find(
+      (o) =>
+        o.productId === input.productId &&
+        o.buyerId === input.buyerId &&
+        (o.status === "PENDING_PAYMENT" || o.status === "QUEUED"),
+    );
+    if (existing) return { ...existing };
+
+    const payer = pendingPayer();
+    if (payer) {
+      const queuedCount = queuedOrders().length;
+      const displayPosition = queuedCount + 2;
+      const order: Order = {
+        id: `ORDER-${10000 + s.orders.size + 1}`,
+        productId: input.productId,
+        buyerId: input.buyerId,
+        buyerWallet: null,
+        priceAtClaim: s.product.price,
+        status: "QUEUED",
+        liveSessionId: input.liveSessionId,
+        expiresAt: null,
+        queuePosition: displayPosition,
+      };
+      s.orders.set(order.id, order);
+      pushFeed(
+        "QUEUE_JOINED",
+        order,
+        `${order.buyerId} se unió a la cola de ${order.productId} (posición ${displayPosition})`,
+      );
+      return { ...order };
     }
 
     const order: Order = {
@@ -149,6 +226,7 @@ export const mockApi = {
       status: "PENDING_PAYMENT",
       liveSessionId: input.liveSessionId,
       expiresAt: plusSeconds(120),
+      queuePosition: null,
     };
 
     s.orders.set(order.id, order);

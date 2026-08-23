@@ -17,6 +17,7 @@ function LiveBuyerInner({ liveId }: { liveId: string }) {
   const [rail, setRail] = useState<RailState>("AVAILABLE");
   const [orderId, setOrderId] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [queuePosition, setQueuePosition] = useState<number | null>(null);
   const [errorHelp, setErrorHelp] = useState<string | null>(null);
 
   useEffect(() => {
@@ -38,14 +39,32 @@ function LiveBuyerInner({ liveId }: { liveId: string }) {
   }, [liveId]);
 
   useEffect(() => {
-    if (!orderId || rail !== "PENDING") return;
+    if (!orderId || (rail !== "PENDING" && rail !== "QUEUED")) return;
     const t = setInterval(async () => {
       try {
         const order = await api.getOrder(orderId);
         if (order.status === "EXPIRED") {
           setRail("EXPIRED");
           setExpiresAt(null);
-        } else if (order.expiresAt) {
+          setQueuePosition(null);
+        } else if (order.status === "PRODUCT_UNAVAILABLE") {
+          setRail("UNAVAILABLE");
+          setExpiresAt(null);
+          setQueuePosition(null);
+        } else if (order.status === "QUEUED") {
+          setRail("QUEUED");
+          setExpiresAt(null);
+          setQueuePosition(order.queuePosition ?? null);
+        } else if (order.status === "PENDING_PAYMENT") {
+          setRail("PENDING");
+          setExpiresAt(order.expiresAt);
+          setQueuePosition(null);
+        } else if (
+          order.status === "PAID" ||
+          order.status === "TOKENIZED" ||
+          order.status === "TOKENIZING"
+        ) {
+          setRail("PENDING");
           setExpiresAt(order.expiresAt);
         }
       } catch {
@@ -66,8 +85,15 @@ function LiveBuyerInner({ liveId }: { liveId: string }) {
         liveSessionId: liveId,
       });
       setOrderId(order.id);
-      setExpiresAt(order.expiresAt);
-      setRail("PENDING");
+      if (order.status === "QUEUED") {
+        setExpiresAt(null);
+        setQueuePosition(order.queuePosition ?? 2);
+        setRail("QUEUED");
+      } else {
+        setExpiresAt(order.expiresAt);
+        setQueuePosition(null);
+        setRail("PENDING");
+      }
     } catch (e) {
       const err = e as Error & { status?: number };
       if (err.status === 409 || err.message === "PRODUCT_NOT_AVAILABLE") {
@@ -81,8 +107,20 @@ function LiveBuyerInner({ liveId }: { liveId: string }) {
 
   const onPrimary = useCallback(() => {
     if (rail === "AVAILABLE") void onClaim();
-    else if (rail === "PENDING" && orderId) router.push(`/orders/${orderId}`);
+    else if ((rail === "PENDING" || rail === "QUEUED") && orderId) {
+      router.push(`/orders/${orderId}`);
+    }
   }, [rail, onClaim, orderId, router]);
+
+  const help =
+    errorHelp ??
+    (rail === "UNAVAILABLE"
+      ? "Otra persona completó la reserva"
+      : rail === "EXPIRED"
+        ? "Se agotó el tiempo de pago"
+        : rail === "QUEUED" && queuePosition
+          ? `Estás en la posición ${queuePosition}. Te avisamos cuando sea tu turno de pagar.`
+          : undefined);
 
   return (
     <div className="flex h-dvh flex-col bg-[var(--color-bg)]">
@@ -103,14 +141,7 @@ function LiveBuyerInner({ liveId }: { liveId: string }) {
         price={product?.price ?? 0}
         state={rail}
         expiresAt={expiresAt}
-        helpText={
-          errorHelp ??
-          (rail === "UNAVAILABLE"
-            ? "Otra persona completó la reserva"
-            : rail === "EXPIRED"
-              ? "Se agotó el tiempo de pago"
-              : undefined)
-        }
+        helpText={help}
         onPrimary={onPrimary}
       />
     </div>

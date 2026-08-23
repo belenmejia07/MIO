@@ -9,6 +9,7 @@ const STEPS = ["Reclamo", "Pago", "Validación", "Reserva", "Comprobante"] as co
 
 function stepIndex(status: Order["status"]) {
   switch (status) {
+    case "QUEUED":
     case "CREATED":
     case "PENDING_PAYMENT":
       return 1;
@@ -28,8 +29,16 @@ function stepIndex(status: Order["status"]) {
   }
 }
 
-function heroCopy(status: Order["status"]) {
+function heroCopy(status: Order["status"], queuePosition?: number | null) {
   switch (status) {
+    case "QUEUED":
+      return {
+        title: "Estás en cola",
+        sub: queuePosition
+          ? `Posición ${queuePosition}. Esperá tu turno para pagar.`
+          : "Esperá tu turno para pagar.",
+        tone: "info" as const,
+      };
     case "PENDING_PAYMENT":
       return {
         title: "Completá el pago",
@@ -62,6 +71,12 @@ function heroCopy(status: Order["status"]) {
       return {
         title: "Se agotó el tiempo de pago",
         sub: "Tu reserva provisional expiró.",
+        tone: "error" as const,
+      };
+    case "PRODUCT_UNAVAILABLE":
+      return {
+        title: "Producto no disponible",
+        sub: "Otra persona completó la reserva antes.",
         tone: "error" as const,
       };
     case "CANCELLED":
@@ -108,13 +123,16 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
         const o = await api.getOrder(orderId);
         if (cancelled) return;
         setOrder(o);
-        const [p, instructions] = await Promise.all([
-          api.getActiveProduct(o.liveSessionId),
-          api.getPaymentInstructions(o.id),
-        ]);
+        const p = await api.getActiveProduct(o.liveSessionId);
         if (cancelled) return;
         setProduct({ ...p, id: o.productId, price: o.priceAtClaim });
-        setPay(instructions);
+        if (o.status === "PENDING_PAYMENT") {
+          const instructions = await api.getPaymentInstructions(o.id);
+          if (cancelled) return;
+          setPay(instructions);
+        } else {
+          setPay(null);
+        }
       } catch {
         /* keep last good state */
       }
@@ -128,8 +146,9 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
   }, [orderId]);
 
   const pending = order?.status === "PENDING_PAYMENT";
+  const queued = order?.status === "QUEUED";
   const countdown = useCountdown(order?.expiresAt ?? null, pending);
-  const hero = order ? heroCopy(order.status) : null;
+  const hero = order ? heroCopy(order.status, order.queuePosition) : null;
   const activeStep = order ? stepIndex(order.status) : 1;
 
   const line = useMemo(() => {
@@ -210,6 +229,17 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
           ))}
         </p>
 
+        {queued ? (
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-8 text-center">
+            <p className="text-[52px] font-bold tabular-nums text-[var(--color-info)]">
+              #{order.queuePosition ?? "—"}
+            </p>
+            <p className="mt-1 text-sm text-[var(--color-muted)]">
+              Posición en cola · el timer de pago empieza cuando te toque
+            </p>
+          </div>
+        ) : null}
+
         {pending ? (
           <div className="text-center">
             <p className="text-[52px] font-bold tabular-nums text-[var(--color-warning)]">
@@ -285,6 +315,12 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
         {pending ? (
           <p className="text-center text-sm text-[var(--color-muted)]">
             Estamos esperando tu pago. No cerrés esta pantalla.
+          </p>
+        ) : null}
+
+        {queued ? (
+          <p className="text-center text-sm text-[var(--color-muted)]">
+            Si la persona que está pagando no completa a tiempo, tu turno avanza automáticamente.
           </p>
         ) : null}
 

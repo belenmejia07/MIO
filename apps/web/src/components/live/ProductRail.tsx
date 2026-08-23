@@ -44,6 +44,7 @@ const BADGE: Record<
   AVAILABLE: { text: "DISPONIBLE", className: "text-[var(--color-success)]" },
   RESERVING: { text: "RESERVANDO…", className: "text-[var(--color-warning)]" },
   PENDING: { text: "RESERVA PENDIENTE", className: "text-[var(--color-warning)]" },
+  QUEUED: { text: "EN COLA", className: "text-[var(--color-info)]" },
   UNAVAILABLE: { text: "NO DISPONIBLE", className: "text-[var(--color-error)]" },
   EXPIRED: { text: "RESERVA EXPIRADA", className: "text-[var(--color-error)]" },
 };
@@ -65,6 +66,11 @@ const CTA: Record<
   },
   PENDING: {
     label: "VER MI ORDEN",
+    className: "bg-[var(--color-ink)] text-white hover:bg-black",
+    disabled: false,
+  },
+  QUEUED: {
+    label: "VER MI LUGAR",
     className: "bg-[var(--color-ink)] text-white hover:bg-black",
     disabled: false,
   },

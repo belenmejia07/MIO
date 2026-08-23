@@ -24,7 +24,9 @@ export type OrderStatus =
   | "CANCELLED"
   | "EXPIRED"
   | "REFUNDED"
-  | "PAYMENT_RECEIVED_TOO_LATE";
+  | "PAYMENT_RECEIVED_TOO_LATE"
+  | "QUEUED"
+  | "PRODUCT_UNAVAILABLE";
 
 export type FeedEventType =
   | "CLAIM_CREATED"
@@ -33,7 +35,9 @@ export type FeedEventType =
   | "PAYMENT_VALIDATED"
   | "RESERVATION_CONFIRMED"
   | "TOKEN_GENERATED"
-  | "ORDER_EXPIRED";
+  | "ORDER_EXPIRED"
+  | "QUEUE_JOINED"
+  | "QUEUE_ADVANCED";
 
 export type QvacMode = "AUTO_MATCH" | "SUGGESTION" | "MANUAL_REQUIRED";
 
@@ -56,7 +60,10 @@ export interface Order {
   priceAtClaim: number;
   status: OrderStatus;
   liveSessionId: string;
+  /** null mientras QUEUED; se setea al promover a PENDING_PAYMENT */
   expiresAt: string | null;
+  /** posición en cola (arranca en 2; el que paga cuenta como 1). null fuera de QUEUED */
+  queuePosition?: number | null;
 }
 
 export interface PaymentInstructions {
@@ -95,6 +102,7 @@ export type RailState =
   | "AVAILABLE"
   | "RESERVING"
   | "PENDING"
+  | "QUEUED"
   | "UNAVAILABLE"
   | "EXPIRED";
 
