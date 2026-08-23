@@ -5,10 +5,16 @@ Estado: confirmado con Karen (22/8) — campo "mode", sin timestamp
 (lo genera el backend al recibir el POST). Listo para conectar a api.py.
 """
 import httpx
+import os
 from typing import Literal
 
 # --- Config ---
-BACKEND_BASE_URL = "http://localhost:8000"  # TODO: ajustar cuando tengan URL real de staging/demo
+# BACKEND_URL se lee del entorno para no tener que tocar código ni volver
+# a subir un commit cada vez que cambia (local -> staging -> demo).
+# Si no está seteada, cae a localhost:8000 (útil para levantar api.py sola
+# y ver que el flujo corre, aunque el POST real vaya a fallar con 404/
+# connection refused si no hay nada escuchando ahí).
+BACKEND_BASE_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 FIELD_NAME = "mode"  # confirmado con Karen 22/8 — el backend usa "mode", no "status"
 
 SuggestionStatus = Literal["AUTO_MATCH", "SUGGESTION", "MANUAL_REQUIRED"]
@@ -44,11 +50,12 @@ async def send_suggestion(
         async with httpx.AsyncClient(timeout=2.0) as client:
             response = await client.post(url, json=payload)
             response.raise_for_status()
+            print(f"[qvac-suggestion] enviado OK a {url}", flush=True)
             return True
     except httpx.HTTPError as e:
         # Log y seguir — una sugerencia perdida no es crítica,
         # la próxima llega en el siguiente frame procesado
-        print(f"[qvac-suggestion] fallo al enviar: {e}")
+        print(f"[qvac-suggestion] fallo al enviar: {e}", flush=True)
         return False
 
 
