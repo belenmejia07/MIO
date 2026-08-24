@@ -1,1 +1,23 @@
+# Python / QVAC
+luna
+main
+venvmio/
+*.mp4
 __pycache__/
+*.pyc
+
+# Node / Next (API + web)
+node_modules/
+.next/
+out/
+.env
+.env.local
+dist/
+build/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.tsbuildinfo
+generated/
