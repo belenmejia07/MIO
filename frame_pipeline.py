@@ -5,6 +5,7 @@ import tempfile
 import os
 
 RECOGNIZE_URL = "http://127.0.0.1:8000/qvac/recognize-frame"
+MATCH_URL = "http://127.0.0.1:8002/match"  # servicio de Luna
 
 
 def _send_frame(frame, session_id="LIVE-001") -> dict:
@@ -26,12 +27,22 @@ def _send_frame(frame, session_id="LIVE-001") -> dict:
         os.unlink(tmp_path)
 
 
-def extract_frame_on_demand(video_path: str, timestamp_sec: float | None = None) -> dict:
+def _forward_to_matcher(detection: dict) -> dict | None:
     """
-    Extrae UN frame del video y lo manda a reconocer.
-    Si no se pasa timestamp_sec, toma el frame actual (la posición donde
-    quedó el video la última vez, útil para capturas "en vivo" simuladas).
+    Reenvía la detección de QVAC al matcher de Luna (/match).
+    Si falla, lo loguea y sigue -- una sugerencia perdida no debe
+    tumbar el pipeline de reconocimiento.
     """
+    try:
+        response = requests.post(MATCH_URL, json=detection, timeout=3.0)
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.RequestException as e:
+        print(f"[matcher] fallo al reenviar a /match: {e}")
+        return None
+
+
+def extract_frame_on_demand(video_path: str, timestamp_sec: float | None = None, session_id: str = "LIVE-001") -> dict:
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise RuntimeError(f"No se pudo abrir el video: {video_path}")
@@ -46,15 +57,17 @@ def extract_frame_on_demand(video_path: str, timestamp_sec: float | None = None)
         raise RuntimeError("No se pudo leer el frame del video")
 
     print(f"Frame extraído (t={timestamp_sec}s), enviando a reconocimiento...")
-    return _send_frame(frame)
+    detection = _send_frame(frame, session_id=session_id)
+
+    print("QVAC detectó:", detection)
+    match_result = _forward_to_matcher(detection)
+    if match_result:
+        print("Matcher devolvió:", match_result)
+
+    return {"detection": detection, "match": match_result}
 
 
-def sample_video_periodically(video_path: str, interval_sec: float = 2.5, max_frames: int | None = None):
-    """
-    Recorre el video entero, tomando un frame cada `interval_sec` segundos,
-    y manda cada uno a reconocer. Simula el modo "cada 2-3s" sobre un video
-    ya grabado (según USE_FILE_VIDEO del contrato).
-    """
+def sample_video_periodically(video_path: str, interval_sec: float = 2.5, max_frames: int | None = None, session_id: str = "LIVE-001"):
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise RuntimeError(f"No se pudo abrir el video: {video_path}")
@@ -75,10 +88,15 @@ def sample_video_periodically(video_path: str, interval_sec: float = 2.5, max_fr
             timestamp_sec = frame_count / fps
             print(f"\n--- Frame en t={timestamp_sec:.1f}s ---")
             try:
-                result = _send_frame(frame)
-                result["timestamp_sec"] = timestamp_sec
-                results.append(result)
-                print(result)
+                detection = _send_frame(frame, session_id=session_id)
+                detection["timestamp_sec"] = timestamp_sec
+                print("QVAC detectó:", detection)
+
+                match_result = _forward_to_matcher(detection)
+                if match_result:
+                    print("Matcher devolvió:", match_result)
+
+                results.append({"detection": detection, "match": match_result})
             except Exception as e:
                 print(f"Error procesando frame: {e}")
 
@@ -93,12 +111,10 @@ def sample_video_periodically(video_path: str, interval_sec: float = 2.5, max_fr
 
 
 if __name__ == "__main__":
-    VIDEO_PATH = "video_test.mp4"  # ajustá al path real del MP4 de fallback
+    VIDEO_PATH = "video_test.mp4"
 
     print("=== Modo on-demand (un solo frame) ===")
     result = extract_frame_on_demand(VIDEO_PATH, timestamp_sec=3.0)
-    print("Resultado:", result)
 
     print("\n=== Modo periódico (cada 2.5s, primeros 5 frames) ===")
     results = sample_video_periodically(VIDEO_PATH, interval_sec=2.5, max_frames=5)
-    print("\nTodos los resultados:", results)
