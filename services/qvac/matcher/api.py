@@ -8,6 +8,10 @@ de QVAC; nunca escribe directo a la DB ni decide precio/stock --
 solo devuelve candidate_products.
 """
 
+import os
+import threading
+import time
+
 from fastapi import FastAPI, BackgroundTasks
 from pydantic import BaseModel, Field
 from typing import List, Optional
@@ -17,11 +21,39 @@ from suggestion_client import send_suggestion
 
 app = FastAPI(title="qvac-matcher", version="1.0")
 
-# El catalogo se carga una vez al levantar el servicio. Si el backend
-# es la fuente de verdad del catalogo (lo es), esto deberia reemplazarse
-# por una llamada al endpoint de catalogo de Karen en vez de leer el
-# JSON local -- queda marcado como TODO explicito.
-CATALOG = load_catalog()
+# El backend de Karen es la fuente de verdad del catalogo, asi que se
+# consume su endpoint real (load_catalog -> CATALOG_URL) en vez de leer
+# el JSON local. Se cachea con un TTL corto: el matcher no queda con
+# stock desactualizado, pero tampoco le pega al backend una vez por
+# frame ni agrega esa latencia al pipeline de reconocimiento.
+CATALOG_TTL_SECONDS = float(os.environ.get("CATALOG_TTL_SECONDS", "30"))
+
+_catalog_lock = threading.Lock()
+_catalog_cache = {"products": [], "fetched_at": 0.0}
+
+
+def get_catalog():
+    """
+    Devuelve el catalogo actual, refrescandolo desde el backend cuando
+    el cache supera CATALOG_TTL_SECONDS. Si el refresh falla (backend
+    caido, timeout), se conserva el ultimo catalogo bueno; si nunca hubo
+    uno (backend caido al arrancar), queda vacio y el matcher devuelve
+    MANUAL_REQUIRED hasta que el endpoint vuelva.
+    """
+    with _catalog_lock:
+        now = time.monotonic()
+        if now - _catalog_cache["fetched_at"] >= CATALOG_TTL_SECONDS:
+            products = load_catalog()
+            # load_catalog devuelve [] tanto si el backend fallo como si
+            # el catalogo esta realmente vacio; ante la duda se conserva
+            # el ultimo catalogo bueno en vez de degradar a vacio.
+            if products:
+                _catalog_cache["products"] = products
+            # fetched_at avanza aunque el fetch falle: si el backend esta
+            # caido, se reintenta recien en la proxima ventana de TTL en
+            # vez de comerse el timeout en cada frame.
+            _catalog_cache["fetched_at"] = now
+        return _catalog_cache["products"]
 
 
 class Detection(BaseModel):
@@ -52,7 +84,7 @@ class MatchResponse(BaseModel):
 def match(detection: Detection, background_tasks: BackgroundTasks):
     result = match_product(
         {"category": detection.category, "color": detection.color, "confidence": detection.confidence},
-        CATALOG,
+        get_catalog(),
     )
 
     # Fire-and-forget hacia el backend de Karen: se envia DESPUES de que
@@ -82,4 +114,4 @@ def match(detection: Detection, background_tasks: BackgroundTasks):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "catalog_size": len(CATALOG)}
+    return {"status": "ok", "catalog_size": len(get_catalog())}
