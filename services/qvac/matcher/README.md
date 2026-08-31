@@ -71,7 +71,17 @@ pip install pytest
 pytest test_matcher.py -v
 ```
 
+## Catálogo
+
+El catálogo se consume del endpoint real del backend (`CATALOG_URL`, por
+defecto `http://192.168.0.110:3001/api/catalog`) y se cachea con un TTL
+corto (`CATALOG_TTL_SECONDS`, por defecto 30s), así el matcher no queda
+con stock desactualizado ni le pega al backend una vez por frame. Si el
+backend está caído se conserva el último catálogo bueno; si nunca hubo
+uno, todo sale `MANUAL_REQUIRED` hasta que el endpoint vuelva.
+`catalogo-prendas.json` queda como dataset local para tests y pruebas
+sueltas (`load_catalog(catalog_path=...)`).
+
 ## Pendiente (no bloquea el golden path)
 
-- Reemplazar `load_catalog()` (JSON local) por una llamada al catálogo real del backend, para no quedar con stock desactualizado.
 - Confirmar con Belén que su salida real coincide con el contrato de entrada.

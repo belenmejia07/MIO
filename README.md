@@ -1,4 +1,4 @@
-﻿# ¡Mío! 🛍️
+# ¡Mío! 🛍️
 
 Plataforma de venta de ropa en vivo (*live shopping*) con reconocimiento
 automático de prendas por visión artificial y pagos en USD₮ verificados
@@ -33,7 +33,7 @@ stock — esas decisiones siempre quedan del lado del backend / la vendedora.
 
 | Dupla | Integrantes | Responsabilidad |
 |---|---|---|
-| Matching de productos + pipeline QVAC | **Luna** + Belén | Visión artificial y matching contra catálogo |
+| Matching de productos + pipeline QVAC | Luna + Belén | Visión artificial y matching contra catálogo |
 | Backend/core + Frontend/live | Karen + Adri | API central, transmisión en vivo, UI |
 | WDK/pagos + Infra | Mateo + Leandro | Pagos on-chain (USD₮), infraestructura |
 
@@ -43,27 +43,27 @@ stock — esas decisiones siempre quedan del lado del backend / la vendedora.
 
 ```
 ┌─────────────┐     frame + detección       ┌────────────────┐
-│   Cámara /  │ ────────────────────────── ▶ │ QVAC Pipeline  │
-│   Video     │                             │  (Belén)       │
+│   Cámara /  │ ────────────────────────── ▶ │ QVAC Vision    │
+│   Video     │                             │ (Belén) :8000  │
 └─────────────┘                             └────────┬───────┘
                                                      │ POST /match
                                                      ▼
                                             ┌──────────────────┐
                                             │  Matcher Service │
-                                            │  (Luna)          │
+                                            │  (Luna) :8002    │
                                             └────────┬─────────┘
                                                      │ POST /live/:id/qvac-suggestion
                                                      ▼
                                             ┌──────────────────┐
                                             │  Backend / Core  │
-                                            │  (Karen)         │
+                                            │  (Karen) :3001   │
                                             └────────┬─────────┘
                                    ┌─────────────────┼─────────────────┐
                                    ▼                 ▼                 ▼
-                         ┌─────────────────┐ ┌──────────────┐ ┌───────────────┐
-                         │ Frontend Live   │ │ WDK / Pagos  │ │  Vendedora    │
-                         │ (Adri)          │ │(Mateo/Leandro)│ │  confirma     │
-                         └─────────────────┘ └──────────────┘ └───────────────┘
+                         ┌─────────────────┐ ┌───────────────┐ ┌───────────────┐
+                         │ Frontend Live   │ │ WDK / Pagos   │ │  Vendedora    │
+                         │ (Adri) :3000    │ │(Mateo/Leandro)│ │  confirma     │
+                         └─────────────────┘ └───────────────┘ └───────────────┘
 ```
 
 ---
@@ -72,28 +72,28 @@ stock — esas decisiones siempre quedan del lado del backend / la vendedora.
 
 ```
 MIO/
+├── apps/
+│   ├── api/                  # Backend/core: Next.js + Prisma + PostgreSQL (Karen)
+│   └── web/                  # Frontend live shopping: Next.js (Adri)
 ├── services/
 │   ├── qvac/
-│   │   ├── matcher/                    # Servicio de matching (Luna)
-│   │   │   ├── matcher.py              # Lógica pura de matching
-│   │   │   ├── api.py                  # FastAPI: POST /match, GET /health
-│   │   │   ├── suggestion_client.py    # Cliente hacia backend de Karen
-│   │   │   ├── test_matcher.py         # Tests (6, todos pasando)
-│   │   │   └── catalogo-prendas.json   # Catálogo demo local (referencia)
-│   │   └── (pipeline de visión de Belén: main.py, frame_pipeline.py,
-│   │        test_sdk.py, test_vision.py, imágenes de prueba)
-│   └── wdk-agent/                      # Agente de pagos (Mateo/Leandro)
-│       ├── index.js
-│       ├── package.json
-│       ├── package-lock.json
-│       └── .env                        # Config de dev (placeholders, MOCK_WDK)
+│   │   ├── vision/           # Pipeline de visión QVAC (Belén)
+│   │   └── matcher/          # Servicio de matching (Luna)
+│   └── wdk-agent/            # Agente de pagos WDK sobre Sepolia (Mateo/Leandro)
+├── demo/                     # Scripts de demo: reset del Golden Path, prueba de cola de claims
 ├── docs/
-│   └── contracts/
-│       └── qvac-vision.contract.json   # Contrato compartido de tipos
-├── requirements.txt                    # Dependencias Python (matcher)
-├── .gitignore
-└── README.md                           # Este archivo
+│   ├── contract.md           # Contratos y decisiones entre duplas
+│   └── contracts/            # Contratos versionados (qvac-vision.contract.json)
+├── brand/                    # Logo y wordmark
+├── requirements.txt          # Dependencias Python (vision + matcher)
+└── README.md
 ```
+
+Cada servicio tiene su propio README con detalles de uso:
+[`apps/web`](apps/web/README.md) ·
+[`services/qvac/vision`](services/qvac/vision/README.md) ·
+[`services/qvac/matcher`](services/qvac/matcher/README.md) ·
+[`services/wdk-agent`](services/wdk-agent/README.md)
 
 ---
 
@@ -105,17 +105,16 @@ contra el catálogo real de productos, devolviendo candidatos al backend.
 Nunca decide precio ni stock.
 
 ### Catálogo de productos
-El matcher consume el catálogo real del backend de Karen en tiempo de
-arranque:
+El matcher consume el catálogo real del backend (`GET /api/catalog`) y lo
+cachea con un TTL corto, así nunca queda con stock desactualizado ni le
+pega al backend en cada frame:
 
-```
-GET http://<CATALOG_URL>/api/catalog
-```
+- `CATALOG_URL` — endpoint del catálogo (default `http://192.168.0.110:3001/api/catalog`)
+- `CATALOG_TTL_SECONDS` — vida del cache (default `30`)
 
-La variable de entorno `CATALOG_URL` define el host (default:
-`http://192.168.0.110:3001`). Si el endpoint no está disponible, el
-servicio degrada a catálogo vacío y devuelve `MANUAL_REQUIRED` para
-todo hasta que el endpoint vuelva — nunca se cae.
+Si el backend está caído se conserva el último catálogo bueno; si nunca
+hubo uno, todo sale `MANUAL_REQUIRED` hasta que el endpoint vuelva — el
+servicio nunca se cae.
 
 Campos del catálogo usados para matchear: `product_id`, `category`,
 `color`, `status`. El campo `subtype` permite distinguir estilos dentro
@@ -143,7 +142,7 @@ El matcher normaliza automáticamente antes de comparar:
 }
 ```
 
-### Contrato de salida (matcher → backend de Karen)
+### Contrato de salida (matcher → backend)
 
 ```json
 {
@@ -163,93 +162,116 @@ El matcher normaliza automáticamente antes de comparar:
 | `SUGGESTION` | confidence entre 0.70–0.90, **o** ≥ 0.90 con más de un candidato |
 | `MANUAL_REQUIRED` | confidence < 0.70, **o** sin match en catálogo |
 
-### Endpoint hacia Karen
+### Endpoint hacia el backend
 
 - `POST /live/:id/qvac-suggestion` — el matcher lo llama en cada frame
   procesado (fire-and-forget vía `BackgroundTasks`, no bloquea la
   respuesta a Belén).
-- `GET /live/:id/qvac-suggestion` — Adri hace polling para mostrarle la
-  sugerencia a la vendedora en vivo.
+- `GET /live/:id/qvac-suggestion` — el frontend hace polling para
+  mostrarle la sugerencia a la vendedora en vivo.
 
 ---
 
 ## ⚙️ Instalación y ejecución local
 
 ### Requisitos
-- Python 3.11
-- Node.js (para el agente de pagos)
-- Git
+- Python 3.11+
+- Node.js 20+
+- PostgreSQL (solo para el backend con `MOCK_API=false`)
 
-### Setup del matcher
+### Python (vision + matcher)
 
-```powershell
-# Clonar el repo
-git clone https://github.com/belenmejia07/MIO.git
+```bash
+git clone https://github.com/Luugallego17/MIO.git
 cd MIO
 
-# Crear y activar entorno virtual (siempre local a tu máquina)
 python -m venv venvmio
-venvmio\Scripts\Activate.ps1
+# Windows: venvmio\Scripts\Activate.ps1
+# Linux/macOS: source venvmio/bin/activate
 
-# Instalar dependencias
 pip install -r requirements.txt
 ```
 
-> ⚠️ **Importante:** el entorno virtual (`venvmio/`) nunca debe copiarse
-> ni compartirse entre máquinas — sus ejecutables tienen grabadas rutas
-> absolutas y se rompen al moverlos. Está en `.gitignore`: cada quien
-> crea el suyo con los comandos de arriba.
+> ⚠️ El entorno virtual (`venvmio/`) nunca debe copiarse ni compartirse
+> entre máquinas — sus ejecutables tienen grabadas rutas absolutas y se
+> rompen al moverlos. Está en `.gitignore`: cada quien crea el suyo.
 
-### Correr el servicio del matcher
+**Matcher** (puerto 8002):
 
-```powershell
+```bash
 cd services/qvac/matcher
-$env:CATALOG_URL = "http://<IP-del-backend>:3001/api/catalog"
+# opcional: CATALOG_URL=http://<IP-del-backend>:3001/api/catalog
 uvicorn api:app --host 127.0.0.1 --port 8002
 ```
 
-Verificar que el catálogo cargó correctamente:
+Verificar que el catálogo cargó: `GET http://127.0.0.1:8002/health`
+→ `{"status":"ok","catalog_size":<N>}`
 
-```powershell
-Invoke-WebRequest -Uri "http://127.0.0.1:8002/health" -UseBasicParsing | Select-Object -ExpandProperty Content
-# Esperado: {"status":"ok","catalog_size":<N>}
+**Vision** (puerto 8000, descarga el modelo la primera vez):
+
+```bash
+cd services/qvac/vision
+uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-### Correr los tests
+**Tests del matcher** (deben pasar 6/6):
 
-```powershell
-python -m pytest services\qvac\matcher\test_matcher.py -v
+```bash
+python -m pytest services/qvac/matcher/test_matcher.py -v
 ```
 
-Deben pasar 6/6.
+### Backend (`apps/api`, puerto 3001)
 
-### Setup del agente de pagos (Mateo/Leandro)
+```bash
+cd apps/api
+npm install
+cp .env.example .env    # MOCK_API=true corre sin PostgreSQL
+npx next dev -p 3001
+```
 
-```powershell
+### Frontend (`apps/web`, puerto 3000)
+
+```bash
+cd apps/web
+npm install
+cp .env.example .env.local
+npm run dev
+```
+
+Rutas: `/` (hub), `/live/LIVE-01` (comprador),
+`/seller/live/LIVE-01` (vendedora), `/orders/[id]` (pago/cola).
+
+### Agente de pagos (`services/wdk-agent`)
+
+```bash
 cd services/wdk-agent
 npm install
+cp .env.example .env    # completar valores; MOCK_WDK=true simula pagos
+node index.js
 ```
 
-Revisar `.env` antes de correr:
+> 🔐 Los `.env` reales nunca se versionan (están en `.gitignore`) —
+> solo los `.env.example`. Para la wallet de Sepolia usar únicamente
+> seeds de prueba, sin fondos reales.
 
-```env
-WDK_RPC_URL="TU_URL_DE_PIMLICO_O_CANDIDE"
-BACKEND_WEBHOOK_URL="http://localhost:3001/api/webhooks/payment"
-MOCK_WDK=true   # true = pagos simulados, false = blockchain real (Sepolia testnet)
+### Demo
+
+```bash
+demo/reset.sh                    # resetea el Golden Path y re-siembra el catálogo
+node demo/concurrency-claim.mjs  # prueba la cola: 2 claims simultáneos al mismo producto
 ```
 
 ---
 
 ## ✅ Estado actual (integración end-to-end)
 
-- Catálogo real de Karen consumido en tiempo de arranque (9 productos,
-  múltiples categorías: camisa, pantalon, vestido, falda, campera,
-  remera, blazer).
-- Matching por categoría + color funcionando contra el catálogo real,
-  con normalización de tildes y género gramatical.
-- Pipeline Belén → matcher → backend de Karen confirmado funcionando
-  en la misma red.
-- Tests: 6/6 pasando.
+- Catálogo real del backend consumido con cache TTL (sin stock
+  desactualizado), con normalización de tildes y género gramatical.
+- Pipeline Belén → matcher → backend confirmado funcionando en la
+  misma red.
+- Cola de claims con promoción automática al vencer la ventana de pago.
+- Pagos simulados (`MOCK_WDK=true`) o reales sobre Sepolia vía WDK.
+- Tests del matcher: 6/6 pasando.
 
 ---
 
