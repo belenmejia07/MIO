@@ -1,23 +1,31 @@
-# Python / QVAC
-luna
-main
+# Entornos Python
 venvmio/
-*.mp4
+venv/
+.venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 
-# Node / Next (API + web)
+# Node / Next (API + web + wdk-agent)
 node_modules/
 .next/
 out/
-.env
-.env.local
 dist/
 build/
 npm-debug.log*
+*.tsbuildinfo
+generated/
+
+# Variables de entorno y secretos (los .env.example sí se versionan)
+.env
+.env.local
+.env.*.local
+
+# Media local de pruebas (videos de demo, no van al repo)
+*.mp4
+
+# Archivos del sistema / editores
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
-*.tsbuildinfo
-generated/
